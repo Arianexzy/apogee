@@ -1,1 +1,2 @@
 - Build an MCP that will get data from the Alloy docs?
+- can i build a CLI tool for this? For example, to run the keystore functions?
