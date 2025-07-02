@@ -1,9 +1,8 @@
 use eyre::Result;
 
 mod cli;
-mod commands;
 mod config;
-mod keystore_manager;
+mod keystore;
 
 #[tokio::main]
 async fn main() -> Result<()> {

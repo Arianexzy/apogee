@@ -1,0 +1,124 @@
+use alloy::{hex, signers::local::LocalSigner};
+use eyre::{Context, Result};
+use k256::ecdsa::SigningKey;
+use rand::thread_rng;
+use serde::{Deserialize, Serialize};
+use std::{fs, path::PathBuf};
+
+use crate::config;
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct KeystoreInfo {
+    pub address: String,
+    pub created: String,
+}
+
+pub struct KeystoreManager {
+    dir: PathBuf,
+}
+
+impl KeystoreManager {
+    pub fn new() -> Result<Self> {
+        let dir = PathBuf::from("keystore");
+        fs::create_dir_all(&dir)?;
+        Ok(Self { dir })
+    }
+
+    pub async fn create(&self, name: &str, private_key: &str, password: &str) -> Result<()> {
+        let clean_key = private_key.strip_prefix("0x").unwrap_or(private_key);
+        let key_bytes: [u8; 32] = hex::decode(clean_key)?
+            .try_into()
+            .map_err(|_| eyre::eyre!("Invalid private key length"))?;
+
+        let filename = format!("{}.json", name);
+        let mut rng = thread_rng();
+
+        let (wallet, _) = LocalSigner::encrypt_keystore(
+            &self.dir,
+            &mut rng,
+            key_bytes,
+            password.to_string(),
+            Some(&filename),
+        )?;
+
+        // Verify it works
+        let path = self.dir.join(&filename);
+        let recovered = LocalSigner::decrypt_keystore(&path, password)?;
+
+        if wallet.address() != recovered.address() {
+            return Err(eyre::eyre!("Keystore verification failed"));
+        }
+
+        Ok(())
+    }
+
+    pub fn list(&self) -> Result<Vec<String>> {
+        let mut names = Vec::new();
+
+        if !self.dir.exists() {
+            return Ok(names);
+        }
+
+        for entry in fs::read_dir(&self.dir)? {
+            let path = entry?.path();
+            if path.extension().and_then(|s| s.to_str()) == Some("json") {
+                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
+                    names.push(stem.to_string());
+                }
+            }
+        }
+
+        names.sort();
+        Ok(names)
+    }
+
+    pub fn info(&self, name: &str) -> Result<KeystoreInfo> {
+        let path = self.keystore_path(name);
+
+        if !path.exists() {
+            return Err(eyre::eyre!("Keystore '{}' not found", name));
+        }
+
+        let contents = fs::read_to_string(&path)?;
+        let data: serde_json::Value = serde_json::from_str(&contents)?;
+
+        let address = data["address"]
+            .as_str()
+            .ok_or_else(|| eyre::eyre!("Invalid keystore format"))?;
+
+        let metadata = fs::metadata(&path)?;
+        let created = format!("{:?}", metadata.created()?);
+
+        Ok(KeystoreInfo {
+            address: format!("0x{}", address),
+            created,
+        })
+    }
+
+    pub fn delete(&self, name: &str) -> Result<()> {
+        let path = self.keystore_path(name);
+
+        if !path.exists() {
+            return Err(eyre::eyre!("Keystore '{}' not found", name));
+        }
+
+        fs::remove_file(path)?;
+        Ok(())
+    }
+
+    pub fn load_signer(&self, name: &str, password: &str) -> Result<LocalSigner<SigningKey>> {
+        let path = self.keystore_path(name);
+        let signer =
+            LocalSigner::decrypt_keystore(path, password).wrap_err("Failed to decrypt keystore")?;
+        Ok(signer)
+    }
+
+    pub fn load_signer_from_env(&self, name: &str) -> Result<LocalSigner<SigningKey>> {
+        let password = config::password();
+        self.load_signer(name, &password)
+    }
+
+    fn keystore_path(&self, name: &str) -> PathBuf {
+        self.dir.join(format!("{}.json", name))
+    }
+}
