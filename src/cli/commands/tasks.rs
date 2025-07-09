@@ -1,4 +1,4 @@
-use crate::chains::base::base_provider;
+use crate::chains::{base::base_provider, blast::blast_provider};
 use clap::Subcommand;
 use eyre::Result;
 
@@ -12,7 +12,7 @@ impl TasksCommands {
         let task_manager = TaskManager::new()?;
 
         match cmd {
-          TasksCommands::CheckPrice => task_manager.check_price().await?,
+            TasksCommands::CheckPrice => task_manager.check_price().await?,
         };
 
         Ok(())
@@ -29,6 +29,10 @@ impl TaskManager {
     pub async fn check_price(&self) -> Result<()> {
         let _base = base_provider();
         println!("Connected to Base!");
+        
+        let _blast = blast_provider();
+        println!("Connected to Blast!");
+        
         Ok(())
     }
 }

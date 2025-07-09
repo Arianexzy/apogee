@@ -4,6 +4,7 @@ mod cli;
 mod config;
 mod chains {
   pub mod base;
+  pub mod blast;
 }
 
 #[tokio::main]

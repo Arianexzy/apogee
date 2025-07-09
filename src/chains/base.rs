@@ -1,7 +1,6 @@
 use crate::config::base_rpc_url;
 use alloy::{
     providers::{Provider, ProviderBuilder},
-    sol,
 };
 
 pub fn base_provider() -> impl Provider {
