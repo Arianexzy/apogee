@@ -29,10 +29,10 @@ impl TaskManager {
     pub async fn check_price(&self) -> Result<()> {
         let _base = base_provider();
         println!("Connected to Base!");
-        
+
         let _blast = blast_provider();
         println!("Connected to Blast!");
-        
+
         Ok(())
     }
 }

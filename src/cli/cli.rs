@@ -1,10 +1,7 @@
 use clap::{Parser, Subcommand};
 use eyre::Result;
 
-use super::commands::{
-  keystore::KeystoreCommands,
-  tasks::TasksCommands,
-};
+use super::commands::{keystore::KeystoreCommands, tasks::TasksCommands};
 
 #[derive(Parser)]
 #[command(name = "apogee")]
@@ -25,7 +22,7 @@ pub struct Cli {
 pub enum Commands {
     #[command(subcommand)]
     Keystore(KeystoreCommands),
-    
+
     #[command(subcommand)]
     Tasks(TasksCommands),
 }
