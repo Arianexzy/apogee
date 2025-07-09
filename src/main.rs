@@ -5,7 +5,9 @@ mod config;
 mod chains {
     pub mod base;
     pub mod blast;
+    pub mod ethereum;
 }
+mod dex;
 
 #[tokio::main]
 async fn main() -> Result<()> {

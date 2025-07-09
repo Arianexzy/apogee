@@ -14,6 +14,10 @@ pub fn blast_rpc_url() -> String {
     env::var("BLAST_RPC_URL").expect("BLAST_RPC_URL is not set")
 }
 
+pub fn ethereum_rpc_url() -> String {
+    env::var("ETHEREUM_RPC_URL").expect("ETHEREUM_RPC_URL is not set")
+}
+
 pub fn password() -> String {
     env::var("PASSWORD").expect("PASSWORD not set in .env")
 }
