@@ -10,7 +10,7 @@ path = "src/main.rs"
 [dependencies]
 alloy = { version = "1.0.16", features = ["full", "signer-keystore"] }
 clap = { version = "4.5.40", features = ["derive"] }
-dotenv = "0.15.0"
+dotenvy = "0.15.7"
 env_logger = "0.11.8"
 eyre = "0.6.12"
 getrandom = { version = "0.3.3", features = ["wasm_js"] }

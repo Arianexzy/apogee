@@ -2,10 +2,12 @@ use eyre::Result;
 
 mod cli;
 mod config;
-mod keystore;
+mod chains {
+  pub mod base;
+}
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    dotenv::dotenv().ok();
-    cli::run().await
+  config::load_env();
+  cli::run().await
 }
