@@ -1,13 +1,9 @@
 use eyre::Result;
 
+mod chains;
 mod cli;
 mod config;
-mod chains {
-    pub mod base;
-    pub mod blast;
-    pub mod ethereum;
-}
-mod dex;
+mod protocol;
 
 #[tokio::main]
 async fn main() -> Result<()> {

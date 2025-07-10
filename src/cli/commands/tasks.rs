@@ -1,4 +1,4 @@
-use crate::chains::{base::base_provider, blast::blast_provider, ethereum::ethereum_provider};
+use crate::config::base_provider;
 use clap::Subcommand;
 use eyre::Result;
 
@@ -29,12 +29,6 @@ impl TaskManager {
     pub async fn test_connections(&self) -> Result<()> {
         let _base = base_provider();
         println!("Connected to Base!");
-
-        let _blast = blast_provider();
-        println!("Connected to Blast!");
-
-        let _ethereum = ethereum_provider();
-        println!("Connected to Ethereum");
 
         Ok(())
     }

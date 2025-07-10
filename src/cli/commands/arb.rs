@@ -130,8 +130,8 @@ fn get_hardcoded_uniswap_pair() -> UniV2Pair {
         address: address!("A478c2975Ab1Ea89e8196811F51A7B7Ade33eB11"),
         token0: address!("6B175474E89094C44Da98b954EedeAC495271d0F"), // DAI
         token1: address!("C02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"), // WETH
-        reserve0: uint!(6227630995751221000110015_U256),
-        reserve1: uint!(2634810784674972449382_U256),
+        reserve0: uint!(5757379184482656155651333_U256),
+        reserve1: uint!(2163661977684071524779_U256),
     }
 }
 
@@ -142,7 +142,7 @@ fn get_hardcoded_sushi_pair() -> UniV2Pair {
         address: address!("C3D03e4F041Fd4cD388c549Ee2A29a9E5075882f"),
         token0: address!("6B175474E89094C44Da98b954EedeAC495271d0F"), // DAI
         token1: address!("C02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"), // WETH
-        reserve0: uint!(4314397529132715691120541_U256),
-        reserve1: uint!(1845242683965617816423_U256),
+        reserve0: uint!(4708372340439455845755380_U256),
+        reserve1: uint!(1771680519765574059209_U256),
     }
 }
