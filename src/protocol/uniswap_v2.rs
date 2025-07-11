@@ -5,7 +5,7 @@ use std::ops::{Add, Div, Mul, Sub};
 #[derive(Debug, Clone)]
 pub struct UniV2Pair {
     /// Pair contract address
-    pub address: Address,
+    pub pair_address: Address,
     /// Token0 address
     pub token0: Address,
     /// Token1 address
@@ -171,7 +171,7 @@ mod tests {
 
     fn get_test_uniswap_pair() -> UniV2Pair {
         UniV2Pair {
-            address: address!("A478c2975Ab1Ea89e8196811F51A7B7Ade33eB11"),
+            pair_address: address!("A478c2975Ab1Ea89e8196811F51A7B7Ade33eB11"),
             token0: address!("6B175474E89094C44Da98b954EedeAC495271d0F"), // DAI
             token1: address!("C02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"), // WETH
             reserve0: uint!(6227630995751221000110015_U256),
@@ -181,7 +181,7 @@ mod tests {
 
     fn get_test_sushi_pair() -> UniV2Pair {
         UniV2Pair {
-            address: address!("C3D03e4F041Fd4cD388c549Ee2A29a9E5075882f"),
+            pair_address: address!("C3D03e4F041Fd4cD388c549Ee2A29a9E5075882f"),
             token0: address!("6B175474E89094C44Da98b954EedeAC495271d0F"), // DAI
             token1: address!("C02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"), // WETH
             reserve0: uint!(4314397529132715691120541_U256),

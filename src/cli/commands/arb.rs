@@ -1,5 +1,5 @@
-use crate::chains::ethereum::ethereum_provider;
-use crate::dex::uniswap_v2::{UniV2Pair, get_amount_in, get_amount_out};
+use crate::config::base_http_provider;
+use crate::protocol::uniswap_v2::{UniV2Pair, get_amount_in, get_amount_out};
 use alloy::primitives::utils::format_units;
 use alloy::primitives::{Address, U256};
 use clap::Subcommand;
@@ -46,7 +46,7 @@ pub struct ArbManager {
 
 impl ArbManager {
     pub async fn new() -> Result<Self> {
-        let provider = ethereum_provider();
+        let provider = base_http_provider();
         Ok(Self {
             _provider: Box::new(provider),
         })
@@ -76,11 +76,11 @@ impl ArbManager {
         sushi_pair: &UniV2Pair,
     ) -> Result<()> {
         println!("\n=== Arbitrage Calculation ===");
-        println!("Uniswap Pair: {}", uniswap_pair.address);
+        println!("Uniswap Pair: {}", uniswap_pair.pair_address);
         println!("  - Reserve0: {}", format_units(uniswap_pair.reserve0, 18)?);
         println!("  - Reserve1: {}", format_units(uniswap_pair.reserve1, 18)?);
 
-        println!("Sushi Pair: {}", sushi_pair.address);
+        println!("Sushi Pair: {}", sushi_pair.pair_address);
         println!("  - Reserve0: {}", format_units(sushi_pair.reserve0, 18)?);
         println!("  - Reserve1: {}", format_units(sushi_pair.reserve1, 18)?);
 
@@ -127,7 +127,7 @@ fn get_hardcoded_uniswap_pair() -> UniV2Pair {
     use alloy::primitives::{address, uint};
 
     UniV2Pair {
-        address: address!("A478c2975Ab1Ea89e8196811F51A7B7Ade33eB11"),
+        pair_address: address!("A478c2975Ab1Ea89e8196811F51A7B7Ade33eB11"),
         token0: address!("6B175474E89094C44Da98b954EedeAC495271d0F"), // DAI
         token1: address!("C02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"), // WETH
         reserve0: uint!(5757379184482656155651333_U256),
@@ -139,7 +139,7 @@ fn get_hardcoded_sushi_pair() -> UniV2Pair {
     use alloy::primitives::{address, uint};
 
     UniV2Pair {
-        address: address!("C3D03e4F041Fd4cD388c549Ee2A29a9E5075882f"),
+        pair_address: address!("C3D03e4F041Fd4cD388c549Ee2A29a9E5075882f"),
         token0: address!("6B175474E89094C44Da98b954EedeAC495271d0F"), // DAI
         token1: address!("C02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"), // WETH
         reserve0: uint!(4708372340439455845755380_U256),

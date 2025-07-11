@@ -855,10 +855,12 @@ name = "apogee"
 version = "0.1.0"
 dependencies = [
  "alloy",
+ "alloy-transport",
  "clap",
  "dotenvy",
  "env_logger",
  "eyre",
+ "futures-util",
  "getrandom 0.3.3",
  "k256",
  "log",
