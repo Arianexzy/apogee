@@ -2,7 +2,7 @@ use alloy::primitives::{Address, U256};
 use std::ops::{Add, Div, Mul, Sub};
 
 /// Uniswap V2 Pair structure
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct UniV2Pair {
     /// Pair contract address
     pub pair_address: Address,
