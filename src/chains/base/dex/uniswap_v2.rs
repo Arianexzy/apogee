@@ -1,8 +1,8 @@
-use crate::chains::base::addresses::tokens;
+use crate::chains::base::addresses::{sushiswap_v2, tokens, uniswap_v2};
 use crate::config::base_wcc_rpc_url;
-use crate::protocol::uniswap_v2::UniV2Pair;
+use crate::protocol::uniswap_v2::{UniV2Pair, calculate_arbitrage};
 use alloy::{
-    primitives::{Log, U256},
+    primitives::U256,
     providers::{Provider, ProviderBuilder, WsConnect},
     rpc::types::{BlockNumberOrTag, Filter},
     sol,
@@ -11,26 +11,45 @@ use alloy::{
 use eyre::Result;
 use futures_util::stream::StreamExt;
 
-sol!(
+sol! {
   #[derive(Debug)]
   event Sync(uint112 reserve0, uint112 reserve1);
-);
+}
 
-const WETH_USDC: UniV2Pair = UniV2Pair {
-    pair_address: tokens::WETH_USDC_PAIR_ADDRESS,
-    token0: tokens::WETH_ADDRESS,
-    token1: tokens::USDC_ADDRESS,
-    reserve0: U256::ZERO,
-    reserve1: U256::ZERO,
-};
+sol! {
+  #[sol(rpc)]
+  contract UniswapV2Pair  {
+    function getReserves() public view returns (
+      uint112 _reserve0, uint112 _reserve1, uint32 _blockTimestampLast
+    );
+  }
+}
 
-pub async fn subscribe_to_sync_events() -> Result<()> {
+pub async fn arb_test() -> Result<()> {
+    let mut uni_v2_weth_usdc_pair = UniV2Pair {
+        pair_address: uniswap_v2::WETH_USDC_PAIR_ADDRESS,
+        token0: tokens::WETH_ADDRESS,
+        token1: tokens::USDC_ADDRESS,
+        reserve0: U256::ZERO,
+        reserve1: U256::ZERO,
+    };
+
+    let mut sushiswap_weth_usdc_pair = UniV2Pair {
+        pair_address: sushiswap_v2::WETH_USDC_PAIR_ADDRESS,
+        token0: tokens::WETH_ADDRESS,
+        token1: tokens::USDC_ADDRESS,
+        reserve0: U256::ZERO,
+        reserve1: U256::ZERO,
+    };
+
     let rpc_url = base_wcc_rpc_url();
     let ws = WsConnect::new(rpc_url);
     let provider = ProviderBuilder::new().connect_ws(ws).await?;
+    let sushiswap_v2_pair_contract =
+        UniswapV2Pair::new(sushiswap_weth_usdc_pair.pair_address, &provider);
 
     // Filter for sync events only
-    let pair_address = tokens::WETH_USDC_PAIR_ADDRESS;
+    let pair_address = uni_v2_weth_usdc_pair.pair_address;
     let filter = Filter::new()
         .address(pair_address)
         .event("Sync(uint112,uint112)")
@@ -42,40 +61,17 @@ pub async fn subscribe_to_sync_events() -> Result<()> {
     let mut stream = sub.into_stream();
 
     while let Some(log) = stream.next().await {
-        // TODO: Update reserves based on log data
-        // Parse the log data to get the reserves
-        println!("--------------------------------------");
-        let logs_decode = log.log_decode::<Sync>()?;
-        println!("Log Decode: {logs_decode:?}");
+        // Set uniswap reserves
+        let parsed = Sync::decode_log(&log.into_inner())?;
+        uni_v2_weth_usdc_pair.reserve0 = U256::from(parsed.data.reserve0);
+        uni_v2_weth_usdc_pair.reserve1 = U256::from(parsed.data.reserve1);
         
-        println!("--------------------------------------");
-        let logs_inner = log.clone().into_inner();
-        println!("Log inner: {logs_inner:?}");
+        // Set sushiswap reserves
+        let reserves = sushiswap_v2_pair_contract.getReserves().call().await?;
+        sushiswap_weth_usdc_pair.reserve0 = U256::from(reserves._reserve0);
+        sushiswap_weth_usdc_pair.reserve1 = U256::from(reserves._reserve1);
         
-        println!("--------------------------------------");
-        let logs_data = log.data();
-        println!("Log data: {logs_data:?}");
-        
-        println!("--------------------------------------");
-        let logs_decode_validate = log.log_decode_validate::<Sync>()?;
-        println!("Log Decode Validate: {logs_decode_validate:?}");
-        
-        println!("--------------------------------------");
-        let logs_topics = log.topics();
-        println!("Log Topics: {logs_topics:?}");
-        
-        println!("--------------------------------------");
-        let parsed = Sync::decode_log(&logs_inner)?;
-        println!("Parsed Decode Log: {parsed:?}");
-        
-        println!("--------------------------------------");
-        let reserve0 = parsed.data.reserve0;
-        let reserve1 = parsed.data.reserve1;
-        println!("Reserve0: {reserve0}");
-        println!("Reserve1: {reserve1}");
-        
-        // Update pair reserves in UniV2Pair
-        // WETH_USDC.reserve0 = reserve0_from_logs;
+        calculate_arbitrage(&uni_v2_weth_usdc_pair, &sushiswap_weth_usdc_pair).await?;
     }
 
     Ok(())

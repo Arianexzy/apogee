@@ -1,5 +1,8 @@
-use alloy::primitives::{Address, U256};
+use alloy::primitives::{Address, U256, utils::format_units};
 use std::ops::{Add, Div, Mul, Sub};
+use eyre::Result;
+
+const DECIMALS: u8 = 18;
 
 /// Uniswap V2 Pair structure
 #[derive(Debug, Clone, Default)]
@@ -16,8 +19,56 @@ pub struct UniV2Pair {
     pub reserve1: U256,
 }
 
+pub async fn calculate_arbitrage(
+    uniswap_pair: &UniV2Pair,
+    sushi_pair: &UniV2Pair,
+) -> Result<()> {
+    println!("\n=== Arbitrage Calculation ===");
+    println!("Uniswap Pair: {}", uniswap_pair.pair_address);
+    println!("  - Reserve0: {}", format_units(uniswap_pair.reserve0, DECIMALS)?);
+    println!("  - Reserve1: {}", format_units(uniswap_pair.reserve1, DECIMALS)?);
+
+    println!("Sushi Pair: {}", sushi_pair.pair_address);
+    println!("  - Reserve0: {}", format_units(sushi_pair.reserve0, DECIMALS)?);
+    println!("  - Reserve1: {}", format_units(sushi_pair.reserve1, DECIMALS)?);
+
+    let amount_in = get_amount_in(
+        uniswap_pair.reserve0,
+        uniswap_pair.reserve1,
+        false, // is_weth0
+        sushi_pair.reserve0,
+        sushi_pair.reserve1,
+    );
+
+    let token0_amount_out = get_amount_out(uniswap_pair.reserve1, uniswap_pair.reserve0, amount_in);
+
+    let token1_amount_out = get_amount_out(sushi_pair.reserve0, sushi_pair.reserve1, token0_amount_out);
+
+    println!("\n=== Results ===");
+    println!("Token1 amount in: {}", format_units(amount_in, DECIMALS)?);
+    println!("Token0 amount out: {}", format_units(token0_amount_out, DECIMALS)?);
+    println!("Token1 amount out: {}", format_units(token1_amount_out, DECIMALS)?);
+
+    if token1_amount_out <= amount_in {
+        println!("❌ No profit detected");
+        return Ok(());
+    }
+
+    let profit = token1_amount_out - amount_in;
+    println!("✅ Profit detected!");
+    println!("Token1 profit: {}", format_units(profit, DECIMALS)?);
+
+    // Calculate profit percentage
+    let profit_basis_points = profit * U256::from(10000) / amount_in;
+    let profit_percentage = profit_basis_points.to::<u64>() as f64 / 100.0;
+
+    println!("Profit percentage: {:.4}%", profit_percentage);
+
+    Ok(())
+}
+
 /// Get amount out for Uniswap V2 swap
-pub fn get_amount_out(reserve_in: U256, reserve_out: U256, amount_in: U256) -> U256 {
+fn get_amount_out(reserve_in: U256, reserve_out: U256, amount_in: U256) -> U256 {
     let amount_in_with_fee = amount_in * get_uniswap_fee();
     let numerator = amount_in_with_fee * reserve_out;
     let denominator = reserve_in * U256::from(1000) + amount_in_with_fee;
@@ -25,7 +76,7 @@ pub fn get_amount_out(reserve_in: U256, reserve_out: U256, amount_in: U256) -> U
 }
 
 /// Get optimal amount in for arbitrage between two pairs
-pub fn get_amount_in(
+fn get_amount_in(
     reserves00: U256,
     reserves01: U256,
     is_weth0: bool,

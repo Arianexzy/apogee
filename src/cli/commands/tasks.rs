@@ -6,25 +6,25 @@ use eyre::Result;
 #[derive(Subcommand)]
 pub enum TaskCommands {
     TestConnections,
-    SubscribeToSyncEvents,
+    ArbTest,
 }
 
 impl TaskCommands {
     pub async fn handle_task(cmd: TaskCommands) -> Result<()> {
-        let task_manager = TaskManager::new();
+        let task_service = TaskService::new();
 
         match cmd {
-            TaskCommands::TestConnections => task_manager.test_connections().await?,
-            TaskCommands::SubscribeToSyncEvents => task_manager.subscribe_to_sync_events().await?,
+            TaskCommands::TestConnections => task_service.test_connections().await?,
+            TaskCommands::ArbTest => task_service.arb_test().await?,
         };
 
         Ok(())
     }
 }
 
-pub struct TaskManager {}
+pub struct TaskService {}
 
-impl TaskManager {
+impl TaskService {
     pub fn new() -> Self {
         Self {}
     }
@@ -36,8 +36,8 @@ impl TaskManager {
         Ok(())
     }
 
-    pub async fn subscribe_to_sync_events(&self) -> Result<()> {
-        uniswap_v2::subscribe_to_sync_events().await?;
+    pub async fn arb_test(&self) -> Result<()> {
+        uniswap_v2::arb_test().await?;
         Ok(())
     }
 }

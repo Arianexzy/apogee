@@ -33,7 +33,7 @@ pub enum KeystoreCommands {
 
 impl KeystoreCommands {
     pub async fn handle_keystore(cmd: KeystoreCommands) -> Result<()> {
-        let manager = KeystoreManager::new()?;
+        let keystore_service = KeystoreService::new()?;
 
         match cmd {
             KeystoreCommands::Create {
@@ -44,12 +44,12 @@ impl KeystoreCommands {
                 let key = get_private_key(private_key)?;
                 let pwd = get_password(password)?;
 
-                manager.create(&name, &key, &pwd).await?;
+                keystore_service.create(&name, &key, &pwd).await?;
                 println!("✅ Keystore '{}' created", name);
             }
 
             KeystoreCommands::List => {
-                let keystores = manager.list()?;
+                let keystores = keystore_service.list()?;
                 if keystores.is_empty() {
                     println!("No keystores found");
                 } else {
@@ -61,7 +61,7 @@ impl KeystoreCommands {
             }
 
             KeystoreCommands::Info { name } => {
-                let info = manager.info(&name)?;
+                let info = keystore_service.info(&name)?;
                 println!("Keystore: {}", name);
                 println!("Address: {}", info.address);
                 println!("Created: {}", info.created);
@@ -78,7 +78,7 @@ impl KeystoreCommands {
                         return Ok(());
                     }
                 }
-                manager.delete(&name)?;
+                keystore_service.delete(&name)?;
                 println!("✅ Keystore '{}' deleted", name);
             }
         }
@@ -119,11 +119,11 @@ pub struct KeystoreInfo {
     pub created: String,
 }
 
-pub struct KeystoreManager {
+pub struct KeystoreService {
     dir: PathBuf,
 }
 
-impl KeystoreManager {
+impl KeystoreService {
     pub fn new() -> Result<Self> {
         let dir = PathBuf::from("keystore");
         fs::create_dir_all(&dir)?;
