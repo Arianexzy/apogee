@@ -7,6 +7,7 @@ use eyre::Result;
 pub enum TaskCommands {
     TestConnections,
     ArbTest,
+    FindPairs,
 }
 
 impl TaskCommands {
@@ -16,6 +17,7 @@ impl TaskCommands {
         match cmd {
             TaskCommands::TestConnections => task_service.test_connections().await?,
             TaskCommands::ArbTest => task_service.arb_test().await?,
+            TaskCommands::FindPairs => task_service.find_pairs().await?,
         };
 
         Ok(())
@@ -38,6 +40,12 @@ impl TaskService {
 
     pub async fn arb_test(&self) -> Result<()> {
         uniswap_v2::arb_test().await?;
+        Ok(())
+    }
+
+    pub async fn find_pairs(&self) -> Result<()> {
+        let liquid_pairs = uniswap_v2::get_liquid_token_pairs().await?;
+        println!("Liquid Pairs: {:?}", liquid_pairs);
         Ok(())
     }
 }

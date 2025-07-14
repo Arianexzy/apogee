@@ -1,7 +1,7 @@
+use crate::chains::base::dex;
 use crate::config::base_http_provider;
 use clap::Subcommand;
 use eyre::Result;
-use crate::chains::base::dex;
 
 #[derive(Subcommand)]
 pub enum ArbCommands {
@@ -46,7 +46,7 @@ impl ArbService {
     pub async fn new() -> Result<Self> {
         let provider = base_http_provider();
         Ok(Self {
-            _provider: Box::new(provider),
+            _provider: Box::new(provider?),
         })
     }
 

@@ -4,6 +4,7 @@ use alloy::{
 };
 use alloy_transport::TransportError;
 use std::env;
+use eyre::Result;
 
 pub fn load_env() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
@@ -11,8 +12,8 @@ pub fn load_env() {
     dotenvy::from_path(env_path).ok();
 }
 
-pub fn base_http_provider() -> impl Provider {
-    ProviderBuilder::new().connect_http(base_http_rpc_url())
+pub fn base_http_provider() -> Result<impl Provider> {
+    Ok(ProviderBuilder::new().connect_http(base_http_rpc_url()))
 }
 
 pub async fn base_wss_provider() -> Result<impl Provider, TransportError> {
