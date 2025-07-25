@@ -1,6 +1,6 @@
 use eyre::Result;
 
-mod chains;
+mod dex;
 mod cli;
 mod config;
 mod protocol;
