@@ -3,8 +3,8 @@ use alloy::{
     transports::http::reqwest::Url,
 };
 use alloy_transport::TransportError;
-use std::env;
 use eyre::Result;
+use std::env;
 
 pub fn load_env() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
@@ -17,20 +17,24 @@ pub fn base_http_provider() -> Result<impl Provider> {
 }
 
 pub async fn base_wss_provider() -> Result<impl Provider, TransportError> {
-  let wc_rpc_url = base_wcc_rpc_url();
-  let ws = WsConnect::new(wc_rpc_url);
-  Ok(ProviderBuilder::new().connect_ws(ws).await?)
+    let wc_rpc_url = base_wcc_rpc_url();
+    let ws = WsConnect::new(wc_rpc_url);
+    Ok(ProviderBuilder::new().connect_ws(ws).await?)
 }
 
 pub fn password() -> String {
     env::var("PASSWORD").expect("PASSWORD not set in .env")
 }
 
-fn base_http_rpc_url() -> Url {
+pub fn base_http_rpc_url() -> Url {
     env::var("BASE_HTTP_RPC_URL")
         .expect("BASE_HTTP_RPC_URL is not set")
         .parse()
         .expect("Invalid BASE_HTTP_RPC_URL")
+}
+
+pub fn base_http_rpc_url_as_str() -> String {
+    env::var("BASE_HTTP_RPC_URL").expect("BASE_HTTP_RPC_URL is not set")
 }
 
 pub fn base_wcc_rpc_url() -> Url {

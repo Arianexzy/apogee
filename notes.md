@@ -5,3 +5,9 @@
 
 - Cargo command to reinstall CLI:
 `cargo install --path . --force`
+
+
+TODO:
+- Make a progress bar or something for the liquidity pair search
+- Batch call the RPC calls
+- perhaps some way to speed up development process by not having to cargo install every time

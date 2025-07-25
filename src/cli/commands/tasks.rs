@@ -44,8 +44,10 @@ impl TaskService {
     }
 
     pub async fn find_pairs(&self) -> Result<()> {
-        let liquid_pairs = uniswap_v2::get_liquid_token_pairs().await?;
-        println!("Liquid Pairs: {:?}", liquid_pairs);
+        // let liquid_pairs = uniswap_v2::get_liquid_token_pairs().await?;
+        let liquid_pairs = uniswap_v2::get_token_pairs_in_batch().await?;
+        println!("Number of Pairs Found: {}", liquid_pairs.len());
+        // println!("Liquid Pairs: {:?}", liquid_pairs);
         Ok(())
     }
 }
