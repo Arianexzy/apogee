@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand};
 use eyre::Result;
 
-use super::commands::{keystore::KeystoreCommands, tasks::TaskCommands};
+use super::commands::{keystore::KeystoreCommands, lp::LPCommands, tasks::TaskCommands};
 
 #[derive(Parser)]
 #[command(name = "apogee")]
@@ -25,6 +25,9 @@ pub enum Commands {
 
     #[command(subcommand)]
     Task(TaskCommands),
+    
+    #[command(subcommand)]
+    Lp(LPCommands)
 }
 
 pub async fn run() -> Result<()> {
@@ -39,5 +42,6 @@ pub async fn run() -> Result<()> {
     match cli.command {
         Commands::Keystore(cmd) => KeystoreCommands::handle_keystore(cmd).await,
         Commands::Task(cmd) => TaskCommands::handle_task(cmd).await,
+        Commands::Lp(cmd) => LPCommands::handle_lp(cmd).await,
     }
 }
