@@ -1,3 +1,4 @@
+use crate::cli::commands::keystore::KeystoreService;
 use alloy::{
     providers::{Provider, ProviderBuilder, WsConnect},
     transports::http::reqwest::Url,
@@ -12,8 +13,18 @@ pub fn load_env() {
     dotenvy::from_path(env_path).ok();
 }
 
-pub fn base_http_provider() -> Result<impl Provider> {
+pub fn base_http_read_provider() -> Result<impl Provider> {
     Ok(ProviderBuilder::new().connect_http(base_http_rpc_url()))
+}
+
+pub fn base_http_write_provider() -> Result<impl Provider> {
+  let keystore = KeystoreService::new()?;
+  let signer = keystore.load_signer_from_env("apogee")?;
+  let provider = ProviderBuilder::new()
+    .wallet(signer)
+    .connect_http(base_http_rpc_url());
+  
+  Ok(provider)
 }
 
 pub async fn base_wss_provider() -> Result<impl Provider, TransportError> {

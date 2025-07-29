@@ -1,4 +1,4 @@
-use crate::config::base_http_provider;
+use crate::config::base_http_read_provider;
 use crate::dex::base;
 use clap::Subcommand;
 use eyre::Result;
@@ -30,7 +30,7 @@ impl TaskService {
     }
 
     pub async fn test_connections(&self) -> Result<()> {
-        let _base = base_http_provider();
+        let _base = base_http_read_provider();
         println!("Connected to Base via HTTP!");
 
         Ok(())
