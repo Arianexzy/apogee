@@ -1,9 +1,12 @@
+use alloy::primitives::U256;
 use clap::Subcommand;
 use eyre::Result;
+use crate::dex::base;
 
 #[derive(Subcommand)]
 pub enum LPCommands {
     CheckPosition,
+    Rebalancer,
 }
 
 impl LPCommands {
@@ -12,6 +15,7 @@ impl LPCommands {
 
         match cmd {
             LPCommands::CheckPosition => lp_service.check_position().await?,
+            LPCommands::Rebalancer => lp_service.rebalancer().await?,
         };
 
         Ok(())
@@ -26,6 +30,12 @@ impl LPService {
   }
   
   pub async fn check_position(&self) -> Result<()> {
+    Ok(())
+  }
+  
+  pub async fn rebalancer(&self) -> Result<()> {
+    let token_id: U256 = U256::from(3678349);
+    base::uniswap_v3_dex::rebalancer(token_id).await?;
     Ok(())
   }
 }
