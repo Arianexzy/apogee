@@ -1,11 +1,18 @@
 use crate::cli::commands::keystore::KeystoreService;
 use alloy::{
+    primitives::{Address, address},
     providers::{Provider, ProviderBuilder, WsConnect},
     transports::http::reqwest::Url,
 };
 use alloy_transport::TransportError;
 use eyre::Result;
 use std::env;
+
+pub fn get_apogee_wallet_address() -> Address {
+    let wallet_address =
+        env::var("APOGEE_WALLET_ADDRESS").expect("APOGEE_WALLET_ADDRESS is not set");
+    Address::parse_checksummed(wallet_address, None).expect("valid checksum")
+}
 
 pub fn load_env() {
     let manifest_dir = env!("CARGO_MANIFEST_DIR");
@@ -18,13 +25,13 @@ pub fn base_http_read_provider() -> Result<impl Provider> {
 }
 
 pub fn base_http_write_provider() -> Result<impl Provider> {
-  let keystore = KeystoreService::new()?;
-  let signer = keystore.load_signer_from_env("apogee")?;
-  let provider = ProviderBuilder::new()
-    .wallet(signer)
-    .connect_http(base_http_rpc_url());
-  
-  Ok(provider)
+    let keystore = KeystoreService::new()?;
+    let signer = keystore.load_signer_from_env("apogee")?;
+    let provider = ProviderBuilder::new()
+        .wallet(signer)
+        .connect_http(base_http_rpc_url());
+
+    Ok(provider)
 }
 
 pub async fn base_wss_provider() -> Result<impl Provider, TransportError> {

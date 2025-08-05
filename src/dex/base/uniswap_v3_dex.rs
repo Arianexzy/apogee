@@ -1,8 +1,11 @@
-use crate::config::{base_http_read_provider, base_http_write_provider};
+use crate::config::{base_http_read_provider, base_http_write_provider, get_apogee_wallet_address};
 use crate::dex::base::addresses::uniswap_v3_addr;
-use crate::dex::base::uniswap_v3_dex::INonfungiblePositionManager::MintParams;
-use crate::dex::base::uniswap_v3_dex::TransferHelper::safeApproveCall;
-use alloy::primitives::{Address, Log, Uint, U256};
+use crate::dex::base::uniswap_v3_dex::{
+    INonfungiblePositionManager::{INonfungiblePositionManagerInstance, MintParams},
+    TransferHelper::safeApproveCall,
+};
+use alloy::primitives::{Address, Log, U256, Uint};
+use alloy::providers::Provider;
 use alloy::sol;
 use eyre::Result;
 
@@ -70,6 +73,36 @@ sol! {
         uint128 tokensOwed0,
         uint128 tokensOwed1
       );
+
+    #[derive(Debug)]
+    struct DecreaseLiquidityParams {
+        uint256 tokenId;
+        uint128 liquidity;
+        uint256 amount0Min;
+        uint256 amount1Min;
+        uint256 deadline;
+    }
+
+    #[derive(Debug)]
+    function decreaseLiquidity(DecreaseLiquidityParams calldata params)
+        external
+        payable
+        returns (
+          uint256 amount0, uint256 amount1
+        );
+
+    #[derive(Debug)]
+    struct CollectParams {
+        uint256 tokenId;
+        address recipient;
+        uint128 amount0Max;
+        uint128 amount1Max;
+    }
+
+    #[derive(Debug)]
+    function collect(CollectParams calldata params) external payable returns (uint256 amount0, uint256 amount1);
+
+    function burn(uint256 tokenId) external payable;
   }
 
   library TransferHelper {
@@ -137,36 +170,114 @@ pub async fn rebalancer(token_id: U256) -> Result<()> {
     let nfpm =
         INonfungiblePositionManager::new(uniswap_v3_addr::NONFUNGIBLE_POSITION_MANAGER, &provider);
     let position = nfpm.positions(token_id).call().await?;
-    
+
     // Get token addresses
     let token0 = position.token0;
     let token1 = position.token1;
-    
+
     // Get ticks from position
     let tick_lower = position.tickLower;
     let tick_upper = position.tickUpper;
-    
+
     // Get fees owed for each token
     let tokens_owed_0 = position.tokensOwed0;
     let tokens_owed_1 = position.tokensOwed1;
-    
+
     println!("token0: {token0}");
     println!("token1: {token1}");
     println!("Lower tick: {tick_lower}");
     println!("Upper tick: {tick_upper}");
     println!("Tokens Owned 0: {tokens_owed_0}");
     println!("Tokens Owned 1: {tokens_owed_1}");
-    
+
+    close_position(nfpm, token_id).await?;
+
     loop {
-    
-    // Loop and Check if the position is within range
-    // If position is active, run a loop that checks the latest tick.
-    // If the latest tick is below range, close the position and sell the shitcoin
-    // if position is closed, do i need to "collect" the fees? Do i need to collect before closing the position?
-    // If position is closed, then all loops need to be broken and function needs to stop
-    // If the latest tick is above range, go back to checking if it is in range
-    break;
+        // Loop and Check if the position is within range
+        // If position is active, run a loop that checks the latest tick.
+        // If the latest tick is below range, close the position and sell the shitcoin
+        // if position is closed, do i need to "collect" the fees? Do i need to collect before closing the position?
+        // If position is closed, then all loops need to be broken and function needs to stop
+        // If the latest tick is above range, go back to checking if it is in range
+        break;
     }
 
+    Ok(())
+}
+
+async fn close_position(
+    nfpm: INonfungiblePositionManagerInstance<&impl Provider>,
+    token_id: U256,
+) -> Result<()> {
+    let positions = nfpm.positions(token_id).call().await?;
+    let liquidity = positions.liquidity;
+
+    // Remove all liquidity
+    let amount0_min = U256::ZERO;
+    let amount1_min = U256::ZERO;
+    decrease_liquidity(&nfpm, token_id, liquidity, amount0_min, amount1_min).await?;
+
+    collect_fees(&nfpm, token_id).await?;
+    
+    // TODO: Also need to sell the shitcoin so as to not bag hold it
+    
+    
+    Ok(())
+}
+
+async fn decrease_liquidity(
+    nfpm: &INonfungiblePositionManagerInstance<&impl Provider>,
+    token_id: U256,
+    liquidity: u128,
+    amount0_min: U256,
+    amount1_min: U256,
+) -> Result<()> {
+    if liquidity == 0 {
+        println!("No liquidity to withdraw");
+        return Ok(());
+    }
+
+    let deadline = U256::from(chrono::Utc::now().timestamp() + 60); // 1min deadline
+
+    let decrease_params = INonfungiblePositionManager::DecreaseLiquidityParams {
+        tokenId: token_id,
+        liquidity,
+        amount0Min: amount0_min,
+        amount1Min: amount1_min,
+        deadline,
+    };
+
+    let tx1 = nfpm
+        .decreaseLiquidity(decrease_params)
+        // .send()
+        .call()
+        .await?;
+    // .get_receipt()
+    // .await?;
+
+    println!("Liquidity Removed: {:?}", tx1);
+    Ok(())
+}
+
+async fn collect_fees(
+    nfpm: &INonfungiblePositionManagerInstance<&impl Provider>,
+    token_id: U256,
+) -> Result<()> {
+    let collect_params = INonfungiblePositionManager::CollectParams {
+        tokenId: token_id,
+        recipient: get_apogee_wallet_address(),
+        amount0Max: u128::MAX.into(),
+        amount1Max: u128::MAX.into(),
+    };
+
+    let tx2 = nfpm
+        .collect(collect_params)
+        // .send()
+        .call()
+        .await?;
+    // .get_receipt()
+    // .await?;
+
+    println!("Collected Fees + withdrawn liquidity: {:?}", tx2);
     Ok(())
 }
