@@ -1,8 +1,8 @@
 use eyre::Result;
 
-mod dex;
 mod cli;
 mod config;
+mod dex;
 mod protocol;
 
 #[tokio::main]
