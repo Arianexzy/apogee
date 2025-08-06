@@ -1,0 +1,65 @@
+use crate::config::{okx_api_key, okx_api_passphrase, okx_project_id, okx_secret_key};
+use base64::{Engine as _, engine::general_purpose};
+use eyre::Result;
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+use std::collections::HashMap;
+use crate::api::okx::utils;
+
+pub struct OkxConfig {
+    pub api_key: String,
+    pub secret_key: String,
+    pub api_passphrase: String,
+    pub project_id: String,
+}
+
+impl OkxConfig {
+    pub fn new() -> Self {
+        Self {
+            api_key: okx_api_key(),
+            secret_key: okx_secret_key(),
+            api_passphrase: okx_api_passphrase(),
+            project_id: okx_project_id(),
+        }
+    }
+
+    pub fn get_headers(
+        &self,
+        method: &str,
+        request_path: &str,
+        query_string: Option<&str>,
+    ) -> Result<HashMap<String, String>> {
+        let timestamp = utils::timestamp();
+        let query = query_string.unwrap_or("");
+        let signature = self.signature(&timestamp, method, request_path, query)?;
+
+        Ok(HashMap::from([
+            ("Content-Type".to_string(), "application/json".to_string()),
+            ("OK-ACCESS-KEY".to_string(), self.api_key.clone()),
+            ("OK-ACCESS-SIGN".to_string(), signature),
+            ("OK-ACCESS-TIMESTAMP".to_string(), timestamp),
+            (
+                "OK-ACCESS-PASSPHRASE".to_string(),
+                self.api_passphrase.clone(),
+            ),
+            ("OK-ACCESS-PROJECT".to_string(), self.project_id.clone()),
+        ]))
+    }
+
+    fn signature(
+        &self,
+        timestamp: &str,
+        method: &str,
+        request_path: &str,
+        query_string: &str,
+    ) -> Result<String> {
+        let message = format!("{}{}{}{}", timestamp, method, request_path, query_string);
+
+        let mut mac = Hmac::<Sha256>::new_from_slice(self.secret_key.as_bytes())
+            .map_err(|e| eyre::eyre!("Invalid secret key: {}", e))?;
+        mac.update(message.as_bytes());
+        let signature = mac.finalize().into_bytes();
+
+        Ok(general_purpose::STANDARD.encode(signature))
+    }
+}
