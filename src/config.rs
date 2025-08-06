@@ -1,6 +1,6 @@
 use crate::cli::commands::keystore::KeystoreService;
 use alloy::{
-    primitives::{Address, address},
+    primitives::Address,
     providers::{Provider, ProviderBuilder, WsConnect},
     transports::http::reqwest::Url,
 };
@@ -8,16 +8,20 @@ use alloy_transport::TransportError;
 use eyre::Result;
 use std::env;
 
+pub fn load_env() {
+    let manifest_dir = env!("CARGO_MANIFEST_DIR");
+    let env_path = std::path::Path::new(manifest_dir).join(".env");
+    dotenvy::from_path(env_path).ok();
+}
+
 pub fn get_apogee_wallet_address() -> Address {
     let wallet_address =
         env::var("APOGEE_WALLET_ADDRESS").expect("APOGEE_WALLET_ADDRESS is not set");
     Address::parse_checksummed(wallet_address, None).expect("valid checksum")
 }
 
-pub fn load_env() {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let env_path = std::path::Path::new(manifest_dir).join(".env");
-    dotenvy::from_path(env_path).ok();
+pub fn password() -> String {
+    env::var("BANANA").expect("BANANA not set in .env")
 }
 
 pub fn base_http_read_provider() -> Result<impl Provider> {
@@ -40,8 +44,8 @@ pub async fn base_wss_provider() -> Result<impl Provider, TransportError> {
     Ok(ProviderBuilder::new().connect_ws(ws).await?)
 }
 
-pub fn password() -> String {
-    env::var("PASSWORD").expect("PASSWORD not set in .env")
+pub fn base_chain_id() -> String {
+    env::var("BASE_CHAIN_ID").expect("BASE_CHAIN_ID is not set")
 }
 
 pub fn base_http_rpc_url() -> Url {
@@ -60,4 +64,25 @@ pub fn base_wcc_rpc_url() -> Url {
         .expect("BASE_WSS_RPC_URL is not set")
         .parse()
         .expect("Invalid BASE_WCC_RPC_URL")
+}
+
+// OKX Configuration
+pub fn okx_base_url() -> String {
+    env::var("OKX_BASE_URL").expect("OKX_BASE_URL is not set")
+}
+
+pub fn okx_api_key() -> String {
+  env::var("OKX_API_KEY").expect("OKX_API_KEY is not set")
+}
+
+pub fn okx_secret_key() -> String {
+  env::var("OKX_SECRET_KEY").expect("OKX_SECRET_KEY is not set")
+}
+
+pub fn okx_api_passphrase() -> String {
+  env::var("OKX_API_PASSPHRASE").expect("OKX_API_PASSPHRASE is not set")
+}
+
+pub fn okx_project_id() -> String {
+  env::var("OKX_PROJECT_ID").expect("OKX_PROJECT_ID is not set")
 }
