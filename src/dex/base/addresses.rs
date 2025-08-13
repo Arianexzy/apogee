@@ -1,6 +1,7 @@
 use alloy::primitives::{Address, address};
 
 pub const USDC_ADDRESS: Address = address!("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913"); 
+pub const WETH_ADDRESS: Address = address!("0x4200000000000000000000000000000000000006");
 
 // Uniswap V3 Addresses
 pub const ZORA_USDC_PAIR_ADDRESS: Address = address!("0x36b4869995672df7e3afc36be795dbb998bc639d");

@@ -5,7 +5,6 @@ use alloy::primitives::{Address, B256, U256};
 use eyre::Result;
 
 pub struct Aggregator {
-    pub base_url: String,
     pub approval_manager: ApprovalManager,
     pub swap_manager: SwapManager,
 }
@@ -13,9 +12,8 @@ pub struct Aggregator {
 impl Aggregator {
     pub fn new() -> Self {
         Self {
-            base_url: okx_base_url(),
             approval_manager: ApprovalManager::new(),
-            swap_manager: SwapManager::default(),
+            swap_manager: SwapManager::new(),
         }
     }
 
@@ -30,6 +28,24 @@ impl Aggregator {
             .approval_manager
             .approve_token(rpc_url, chain_id, token_address, amount)
             .await?)
+    }
+
+    pub async fn get_swap_quote(
+        &self,
+        chain_id: String,
+        from_token: Address,
+        to_token: Address,
+        amount: U256,
+        slippage: String,
+    ) -> Result<()> {
+        let quote_data = self
+            .swap_manager
+            .get_swap_quote(chain_id, from_token, to_token, amount, slippage)
+            .await?;
+        
+        println!("Quote Data: {:?}", quote_data);
+
+        Ok(())
     }
 
     pub fn swap(&self) -> &SwapManager {
