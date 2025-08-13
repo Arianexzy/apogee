@@ -6,6 +6,7 @@ use crate::{
     config::get_apogee_wallet_address,
 };
 
+#[derive(Clone)]
 pub struct Signer {
     pub wallet_address: Address,
     pub signing_key: LocalSigner<SigningKey>,

@@ -1,14 +1,13 @@
 use crate::api::okx::approval::ApprovalManager;
 use crate::api::okx::swap::SwapManager;
 use crate::config::okx_base_url;
-use crate::utils::signer;
-use alloy::primitives::{Address, U256};
+use alloy::primitives::{Address, B256, U256};
 use eyre::Result;
 
-struct Aggregator {
-    base_url: String,
-    approval_manager: ApprovalManager,
-    swap_manager: SwapManager,
+pub struct Aggregator {
+    pub base_url: String,
+    pub approval_manager: ApprovalManager,
+    pub swap_manager: SwapManager,
 }
 
 impl Aggregator {
@@ -20,8 +19,17 @@ impl Aggregator {
         }
     }
 
-    pub fn approval(&self) -> &ApprovalManager {
-        &self.approval_manager
+    pub async fn approve_token(
+        &self,
+        rpc_url: &str,
+        chain_id: String,
+        token_address: Address,
+        amount: U256,
+    ) -> Result<Option<B256>> {
+        Ok(self
+            .approval_manager
+            .approve_token(rpc_url, chain_id, token_address, amount)
+            .await?)
     }
 
     pub fn swap(&self) -> &SwapManager {

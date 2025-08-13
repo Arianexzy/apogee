@@ -1,0 +1,54 @@
+/// THIS IS FOR TESTING ONLY!!! THESE COMMANDS SHOULD BE DELETED IN PRODUCTION
+
+use crate::config::base_http_rpc_url_as_str;
+use crate::{
+    api::okx::aggregator::Aggregator, config::base_chain_id, dex::base::addresses::USDC_ADDRESS,
+};
+use alloy::primitives::U256;
+use clap::Subcommand;
+use eyre::Result;
+
+#[derive(Subcommand)]
+pub enum OkxCommands {
+    ApproveToken,
+}
+
+impl OkxCommands {
+    pub async fn handle_okx(cmd: OkxCommands) -> Result<()> {
+        let okx_service = OkxService::new();
+
+        match cmd {
+            OkxCommands::ApproveToken => okx_service.approve_token().await?,
+        };
+
+        Ok(())
+    }
+}
+
+pub struct OkxService {}
+
+impl OkxService {
+    pub fn new() -> Self {
+        Self {}
+    }
+    
+    pub async fn approve_token(&self) -> Result<()> {
+        let aggregator = Aggregator::new();
+        let base_http_url = base_http_rpc_url_as_str();
+
+        let chain_id = base_chain_id();
+        let token_address = USDC_ADDRESS;
+        let amount = U256::from(100);
+
+        let rpc_url = base_http_url.as_str();
+
+        let tx_hash = aggregator
+            .approve_token(rpc_url, chain_id, token_address, amount)
+            .await?
+            .unwrap();
+
+        println!("TX Hash: {:?}", tx_hash);
+
+        Ok(())
+    }
+}

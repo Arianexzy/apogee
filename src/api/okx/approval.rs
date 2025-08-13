@@ -1,7 +1,9 @@
 use crate::api::okx::config::OkxConfig;
 use crate::config::okx_base_url;
-use alloy::primitives::{Address, U256};
-use alloy::providers::Provider;
+use crate::utils::signer::Signer;
+use alloy::primitives::{Address, B256, U256, Bytes};
+use alloy::providers::{Provider, ProviderBuilder};
+use alloy::rpc::types::TransactionRequest;
 use alloy::sol;
 use eyre::Result;
 use reqwest;
@@ -34,7 +36,7 @@ struct ApproveResponse<T> {
     data: Vec<T>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 pub struct ApproveTransactionData {
     pub data: String,
     #[serde(rename = "dexContractAddress")]
@@ -60,7 +62,88 @@ impl ApprovalManager {
         }
     }
 
-    pub async fn check_allowance(
+    /// Approves the token if necessary
+    /// Returns the transaction hash if approval was sent, or None if allowance is already sufficient.
+    ///
+    /// # Parameters
+    /// - `rpc_url`: The RPC URL for the chain (e.g., "https://eth.llamarpc.com" for Ethereum mainnet).
+    /// - `chain_id`: The chain ID (e.g., "1" for Ethereum mainnet).
+    /// - `token_address`: The token contract address.
+    /// - `amount`: The amount to approve (as U256).
+    pub async fn approve_token(
+        &self,
+        rpc_url: &str,
+        chain_id: String,
+        token_address: Address,
+        amount: U256,
+    ) -> Result<Option<B256>> {
+        // Get approve tx data
+        let approve_data = self
+            .get_approve_transaction(chain_id, token_address, &amount.to_string())
+            .await?;
+
+        // Get spender address
+        let spender: Address = approve_data.dex_contract_address.parse()?;
+
+        // Parse calldata
+        let calldata: Bytes = approve_data.data.parse()?;
+
+        // Create signer and derive wallet address
+        let signer = Signer::new();
+        let wallet_address = signer.wallet_address;
+
+        // Create plain provider for checks and estimates (no wallet neeeded)
+        let plain_provider = ProviderBuilder::new().connect_http(rpc_url.parse()?);
+
+        // Check current allowance
+        let current_allowance =
+            Self::check_allowance(&plain_provider, token_address, wallet_address, spender).await?;
+        if current_allowance >= amount {
+            println!("Sufficent allowance already exists");
+            return Ok(None);
+        }
+        println!("Insufficient allowance, approving tokens...");
+
+        // Estimate gas limit
+        let tx_for_gas_estimate = TransactionRequest::default()
+            .from(wallet_address)
+            .to(token_address)
+            .input(calldata.clone().into())
+            .value(U256::ZERO);
+        let gas_limit = plain_provider
+            .estimate_gas(tx_for_gas_estimate)
+            .await?;
+
+        // Get current gas price
+        let gas_price = plain_provider.get_gas_price().await?;
+
+        // Get current nonce
+        let nonce = plain_provider
+            .get_transaction_count(wallet_address)
+            .await?;
+        
+        // Create signed provider for sending
+        let signed_provider = ProviderBuilder::new()
+            .wallet(signer.signing_key)
+            .connect_http(rpc_url.parse()?);
+        
+        // Build tx request
+        let tx = TransactionRequest::default()
+            .to(token_address)
+            .input(calldata.into())
+            .value(U256::ZERO)
+            .gas_limit(gas_limit)
+            .gas_price(gas_price)
+            .nonce(nonce);
+        
+        // Send tx and wait for receipt
+        let pending_tx = signed_provider.send_transaction(tx).await?;
+        let receipt = pending_tx.get_receipt().await?;
+        
+        Ok(Some(receipt.transaction_hash))
+    }
+
+    async fn check_allowance(
         provider: impl Provider,
         token_address: Address,
         wallet_address: Address,
@@ -75,7 +158,7 @@ impl ApprovalManager {
         Ok(allowance)
     }
 
-    pub async fn get_approve_transaction(
+    async fn get_approve_transaction(
         &self,
         chain_id: String,
         token_address: Address,
@@ -92,11 +175,13 @@ impl ApprovalManager {
         };
 
         let query_string = self.build_query_string(&params)?;
+
         let headers = self
             .config
             .get_headers("GET", &request_path, Some(&query_string))?;
 
         let url = format!("{}{}", self.base_url, path);
+
         let response = self
             .client
             .get(&url)
@@ -105,7 +190,14 @@ impl ApprovalManager {
             .send()
             .await?;
 
-        let approve_response: ApproveResponse<ApproveTransactionData> = response.json().await?;
+        let status = response.status();
+        let response_text = response.text().await?;
+        if status != 200 {
+            return Err(eyre::eyre!("HTTP Error {}: {}", status, response_text));
+        }
+
+        let approve_response: ApproveResponse<ApproveTransactionData> =
+            serde_json::from_str(&response_text)?;
 
         if approve_response.code == "0" {
             approve_response
@@ -132,7 +224,7 @@ impl ApprovalManager {
             .collect::<Vec<_>>()
             .join("&");
 
-        Ok(format!("?{}", query))
+        Ok(query)
     }
 
     fn headers_to_reqwest(

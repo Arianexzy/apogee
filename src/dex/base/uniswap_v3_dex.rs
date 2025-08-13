@@ -1,5 +1,5 @@
 use crate::config::{base_http_read_provider, base_http_write_provider, get_apogee_wallet_address};
-use crate::dex::base::addresses::uniswap_v3_addr;
+use crate::dex::base::addresses;
 use crate::dex::base::uniswap_v3_dex::{
     INonfungiblePositionManager::{INonfungiblePositionManagerInstance, MintParams},
     TransferHelper::safeApproveCall,
@@ -117,7 +117,7 @@ sol! {
 pub async fn check_pair_data() -> Result<()> {
     let provider = base_http_read_provider()?;
 
-    let pool_contract = IUniswapV3Pool::new(uniswap_v3_addr::ZORA_USDC_PAIR_ADDRESS, &provider);
+    let pool_contract = IUniswapV3Pool::new(addresses::ZORA_USDC_PAIR_ADDRESS, &provider);
 
     let slot0 = pool_contract.slot0().call().await?;
     let fee = pool_contract.fee().call().await?;
@@ -134,7 +134,7 @@ pub async fn check_pair_data() -> Result<()> {
 pub async fn open_liquidity_position(params: MintParams) -> Result<()> {
     let provider = base_http_write_provider()?;
     let position_manager =
-        INonfungiblePositionManager::new(uniswap_v3_addr::NONFUNGIBLE_POSITION_MANAGER, &provider);
+        INonfungiblePositionManager::new(addresses::NONFUNGIBLE_POSITION_MANAGER, &provider);
 
     // Approve token transfer to position manager
     approve_transfer_to_nfpm(params.token0, params.amount0Desired).await;
@@ -158,7 +158,7 @@ async fn approve_transfer_to_nfpm(token: Address, value: Uint<256, 4>) {
     // I actually don't know how this is gonna work without the provider signing off on it
     TransferHelper::TransferHelperCalls::safeApprove(safeApproveCall {
         token: token,
-        to: uniswap_v3_addr::NONFUNGIBLE_POSITION_MANAGER,
+        to: addresses::NONFUNGIBLE_POSITION_MANAGER,
         value: value,
     });
 }
@@ -168,7 +168,7 @@ pub async fn rebalancer(token_id: U256) -> Result<()> {
     // let provider = base_http_write_provider()?;
     let provider = base_http_read_provider()?;
     let nfpm =
-        INonfungiblePositionManager::new(uniswap_v3_addr::NONFUNGIBLE_POSITION_MANAGER, &provider);
+        INonfungiblePositionManager::new(addresses::NONFUNGIBLE_POSITION_MANAGER, &provider);
     let position = nfpm.positions(token_id).call().await?;
 
     // Get token addresses

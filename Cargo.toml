@@ -11,7 +11,7 @@ path = "src/main.rs"
 alloy = { version = "1.0.16", features = ["full", "signer-keystore"] }
 alloy-transport = "1.0.20"
 base64 = "0.22.1"
-chrono = "0.4.41"
+chrono = { version = "0.4.41", features = ["serde"] }
 clap = { version = "4.5.40", features = ["derive"] }
 dotenvy = "0.15.7"
 env_logger = "0.11.8"
@@ -19,12 +19,13 @@ eyre = "0.6.12"
 futures = "0.3.31"
 futures-util = "0.3.31"
 getrandom = { version = "0.3.3", features = ["wasm_js"] }
+hex = "0.4.3"
 hmac = "0.12.1"
 indicatif = "0.18.0"
 k256 = "0.13.4"
 log = "0.4.27"
 rand = "0.8.5"
-reqwest = "0.12.22"
+reqwest = { version = "0.12.22", features = ["json", "rustls-tls"] }
 rpassword = "7.4.0"
 serde = { version = "1.0.219", features = ["derive"] }
 serde_json = "1.0.140"
