@@ -167,7 +167,7 @@ pub struct SwapManager {
     config: OkxConfig,
     client: reqwest::Client,
     base_url: String,
-    web3: Arc<Web3Utils>,
+    pub web3: Arc<Web3Utils>,
 }
 
 impl SwapManager {
@@ -182,7 +182,6 @@ impl SwapManager {
 
     pub async fn get_swap_transaction(
         &self,
-        chain_id: String,
         from_token: Address,
         to_token: Address,
         amount: U256,
@@ -194,7 +193,7 @@ impl SwapManager {
         let url = format!("{}{}", self.base_url, path);
 
         let params = SwapParams {
-            chain_id,
+            chain_id: self.web3.chain_id(),
             from_token: format!("{:?}", from_token),
             to_token: format!("{:?}", to_token),
             amount: amount.to_string(),

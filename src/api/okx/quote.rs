@@ -1,10 +1,10 @@
-use super::utils::helpers;
+use super::utils::{helpers, web3::Web3Utils};
 use crate::api::okx::config::OkxConfig;
-use crate::config::okx_base_url;
 use alloy::primitives::{Address, U256};
 use eyre::Result;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Serialize)]
 pub struct QuoteParams {
@@ -128,21 +128,20 @@ pub struct QuoteData {
 pub struct QuoteManager {
     config: OkxConfig,
     client: reqwest::Client,
-    base_url: String,
+    web3: Arc<Web3Utils>,
 }
 
 impl QuoteManager {
-    pub fn new() -> Self {
+    pub fn new(web3: Arc<Web3Utils>) -> Self {
         Self {
             config: OkxConfig::new(),
             client: reqwest::Client::new(),
-            base_url: okx_base_url(),
+            web3,
         }
     }
 
     pub async fn get_swap_quote(
         &self,
-        chain_id: String,
         from_token: Address,
         to_token: Address,
         amount: U256,
@@ -150,10 +149,10 @@ impl QuoteManager {
     ) -> Result<QuoteData> {
         let path = "dex/aggregator/quote";
         let request_path = format!("/api/v5/{}", path);
-        let url = format!("{}{}", self.base_url, path);
+        let url = format!("{}{}", self.config.okx_base_url(), path);
 
         let params = QuoteParams {
-            chain_id,
+            chain_id: self.web3.chain_id(),
             from_token: format!("{:?}", from_token),
             to_token: format!("{:?}", to_token),
             amount: amount.to_string(),

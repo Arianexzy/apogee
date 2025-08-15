@@ -1,8 +1,8 @@
 /// THIS IS FOR TESTING ONLY!!! THESE COMMANDS SHOULD BE DELETED IN PRODUCTION
-use crate::config::{base_http_rpc_url_as_str, get_apogee_wallet_address};
-use crate::dex::base::addresses::WETH_ADDRESS;
 use crate::{
-    api::okx::aggregator::Aggregator, config::base_chain_id, dex::base::addresses::USDC_ADDRESS,
+    api::okx::aggregator::Aggregator,
+    config::{base_chain_id, base_http_rpc_url_as_str, get_apogee_wallet_address},
+    dex::base::addresses::{ETH_ADDRESS, USDC_ADDRESS, WETH_ADDRESS},
 };
 use alloy::primitives::U256;
 use clap::Subcommand;
@@ -11,6 +11,7 @@ use eyre::Result;
 #[derive(Subcommand)]
 pub enum OkxCommands {
     ApproveToken,
+    ExecuteSwap,
     GetSwapQuote,
     GetSwapTx,
 }
@@ -21,6 +22,7 @@ impl OkxCommands {
 
         match cmd {
             OkxCommands::ApproveToken => okx_service.approve_token().await?,
+            OkxCommands::ExecuteSwap => okx_service.execute_swap().await?,
             OkxCommands::GetSwapQuote => okx_service.get_swap_quote().await?,
             OkxCommands::GetSwapTx => okx_service.get_swap_tx().await?,
         };
@@ -29,25 +31,37 @@ impl OkxCommands {
     }
 }
 
-pub struct OkxService {}
+pub struct OkxService {
+    aggregator: Aggregator,
+}
 
 impl OkxService {
     pub fn new() -> Self {
-        Self {}
+        Self {
+            aggregator: Aggregator::new(base_http_rpc_url_as_str(), base_chain_id()).unwrap(),
+        }
+    }
+
+    pub async fn execute_swap(&self) -> Result<()> {
+        let native_token_address = ETH_ADDRESS;
+        let from_token = USDC_ADDRESS;
+        let to_token = WETH_ADDRESS;
+        let amount = U256::from(1000000);
+        let slippage = "0.005".to_string();
+
+        self.aggregator
+            .execute_swap(native_token_address, from_token, to_token, amount, slippage)
+            .await?;
+        Ok(())
     }
 
     pub async fn approve_token(&self) -> Result<()> {
-        let aggregator = Aggregator::new();
-        let base_http_url = base_http_rpc_url_as_str();
-
-        let chain_id = base_chain_id();
         let token_address = USDC_ADDRESS;
-        let amount = U256::from(100);
+        let amount = U256::from(1000);
 
-        let rpc_url = base_http_url.as_str();
-
-        let tx_hash = aggregator
-            .approve_token(rpc_url, chain_id, token_address, amount)
+        let tx_hash = self
+            .aggregator
+            .approve_token(token_address, amount)
             .await?
             .unwrap();
 
@@ -57,38 +71,27 @@ impl OkxService {
     }
 
     pub async fn get_swap_quote(&self) -> Result<()> {
-        let aggregator = Aggregator::new();
-        let chain_id = base_chain_id();
         let from_token = USDC_ADDRESS;
         let to_token = WETH_ADDRESS;
         let amount = U256::from(10000000);
         let slippage = "0.005".to_string();
 
-        aggregator
-            .get_swap_quote(chain_id, from_token, to_token, amount, slippage)
+        self.aggregator
+            .get_swap_quote(from_token, to_token, amount, slippage)
             .await?;
 
         Ok(())
     }
 
     pub async fn get_swap_tx(&self) -> Result<()> {
-        let aggregator = Aggregator::new();
-        let chain_id = base_chain_id();
         let from_token = USDC_ADDRESS;
         let to_token = WETH_ADDRESS;
         let amount = U256::from(10000000);
         let wallet_address = get_apogee_wallet_address();
         let slippage = "0.005".to_string();
 
-        aggregator
-            .get_swap_transaction(
-                chain_id,
-                from_token,
-                to_token,
-                amount,
-                wallet_address,
-                slippage,
-            )
+        self.aggregator
+            .get_swap_transaction(from_token, to_token, amount, wallet_address, slippage)
             .await?;
 
         Ok(())

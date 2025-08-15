@@ -1,5 +1,7 @@
 use super::utils::helpers;
-use crate::config::{okx_api_key, okx_api_passphrase, okx_project_id, okx_secret_key};
+use crate::config::{
+    okx_api_key, okx_api_passphrase, okx_base_url, okx_project_id, okx_secret_key,
+};
 use base64::{Engine as _, engine::general_purpose};
 use eyre::Result;
 use hmac::{Hmac, Mac};
@@ -23,6 +25,10 @@ impl OkxConfig {
         }
     }
 
+    pub fn okx_base_url(&self) -> String {
+        okx_base_url()
+    }
+
     pub fn get_headers(
         &self,
         method: &str,
@@ -30,7 +36,7 @@ impl OkxConfig {
         query_string: Option<&str>,
     ) -> Result<HashMap<String, String>> {
         let timestamp = helpers::timestamp();
-        
+
         // For GET requests, query parameters are included in the request path for signature
         let full_path = if let Some(query) = query_string {
             if query.is_empty() {

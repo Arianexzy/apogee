@@ -1,7 +1,5 @@
 use super::utils::{helpers, web3::Web3Utils};
 use crate::api::okx::config::OkxConfig;
-use crate::config::okx_base_url;
-use crate::utils::signer::Signer;
 use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::providers::{Provider, ProviderBuilder};
 use alloy::rpc::types::TransactionRequest;
@@ -44,7 +42,6 @@ pub struct ApproveTransactionData {
 pub struct ApprovalManager {
     config: OkxConfig,
     client: reqwest::Client,
-    base_url: String,
     web3: Arc<Web3Utils>,
 }
 
@@ -53,7 +50,6 @@ impl ApprovalManager {
         Self {
             config: OkxConfig::new(),
             client: reqwest::Client::new(),
-            base_url: okx_base_url(),
             web3,
         }
     }
@@ -68,20 +64,19 @@ impl ApprovalManager {
     /// - `amount`: The amount to approve (as U256).
     pub async fn approve_token(
         &self,
-        chain_id: String,
         token_address: Address,
         amount: U256,
     ) -> Result<Option<B256>> {
         // Get approve tx data
         let approve_data = self
-            .get_approve_transaction(chain_id, token_address, &amount.to_string())
+            .get_approve_transaction(token_address, &amount.to_string())
             .await?;
 
         let spender: Address = approve_data.dex_contract_address.parse()?;
         let calldata: Bytes = approve_data.data.parse()?;
 
         // Create signer and derive wallet address
-        let signer = Signer::new();
+        let signer = self.web3.get_signer();
         let wallet_address = signer.wallet_address;
 
         // Check current allowance
@@ -126,13 +121,13 @@ impl ApprovalManager {
 
     async fn get_approve_transaction(
         &self,
-        chain_id: String,
         token_address: Address,
         amount: &str,
     ) -> Result<ApproveTransactionData> {
         let path = "dex/aggregator/approve-transaction";
         let request_path = format!("/api/v5/{}", path);
-        let url = format!("{}{}", self.base_url, path);
+        let url = format!("{}{}", self.config.okx_base_url(), path);
+        let chain_id = self.web3.chain_id();
 
         let params = ApproveParams {
             chain_index: chain_id.clone(),
