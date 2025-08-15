@@ -1,7 +1,5 @@
 use super::utils::{helpers, web3::Web3Utils};
 use crate::api::okx::config::OkxConfig;
-use crate::config::okx_base_url;
-use crate::utils::signer::Signer;
 use alloy::primitives::{Address, U256};
 use eyre::Result;
 use serde::{Deserialize, Serialize};
@@ -9,6 +7,7 @@ use std::{collections::HashMap, sync::Arc};
 
 #[derive(Serialize)]
 pub struct SwapParams {
+    // TODO: Probably need to just switch this to chainIndex and see if it works without chainId.
     #[serde(rename = "chainId")]
     chain_id: String,
     #[serde(rename = "fromTokenAddress")]
@@ -166,7 +165,6 @@ pub struct SwapData {
 pub struct SwapManager {
     config: OkxConfig,
     client: reqwest::Client,
-    base_url: String,
     pub web3: Arc<Web3Utils>,
 }
 
@@ -175,7 +173,6 @@ impl SwapManager {
         Self {
             config: OkxConfig::new(),
             client: reqwest::Client::new(),
-            base_url: okx_base_url(),
             web3,
         }
     }
@@ -190,7 +187,7 @@ impl SwapManager {
     ) -> Result<SwapData> {
         let path = "dex/aggregator/swap";
         let request_path = format!("/api/v5/{}", path);
-        let url = format!("{}{}", self.base_url, path);
+        let url = format!("{}{}", self.config.okx_base_url(), path);
 
         let params = SwapParams {
             chain_id: self.web3.chain_id(),

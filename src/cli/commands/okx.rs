@@ -46,7 +46,7 @@ impl OkxService {
         let native_token_address = ETH_ADDRESS;
         let from_token = USDC_ADDRESS;
         let to_token = WETH_ADDRESS;
-        let amount = U256::from(1000000);
+        let amount = U256::from(10000);
         let slippage = "0.005".to_string();
 
         self.aggregator
@@ -73,7 +73,7 @@ impl OkxService {
     pub async fn get_swap_quote(&self) -> Result<()> {
         let from_token = USDC_ADDRESS;
         let to_token = WETH_ADDRESS;
-        let amount = U256::from(10000000);
+        let amount = U256::from(1000000);
         let slippage = "0.005".to_string();
 
         self.aggregator

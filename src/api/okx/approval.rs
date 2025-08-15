@@ -7,6 +7,8 @@ use eyre::Result;
 use reqwest;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
+use std::time::Duration;
+use tokio::time::sleep;
 
 #[derive(Serialize)]
 struct ApproveParams {
@@ -54,14 +56,6 @@ impl ApprovalManager {
         }
     }
 
-    /// Approves the token if necessary
-    /// Returns the transaction hash if approval was sent, or None if allowance is already sufficient.
-    ///
-    /// # Parameters
-    /// - `rpc_url`: The RPC URL for the chain (e.g., "https://eth.llamarpc.com" for Ethereum mainnet).
-    /// - `chain_id`: The chain ID (e.g., "1" for Ethereum mainnet).
-    /// - `token_address`: The token contract address.
-    /// - `amount`: The amount to approve (as U256).
     pub async fn approve_token(
         &self,
         token_address: Address,
@@ -116,6 +110,16 @@ impl ApprovalManager {
         let pending_tx = signed_provider.send_transaction(tx).await?;
         let receipt = pending_tx.get_receipt().await?;
 
+        self.poll_allowance_until_updated(
+            token_address,
+            wallet_address,
+            spender,
+            amount,
+            Duration::from_secs(2),
+            10,
+        )
+        .await?;
+
         Ok(Some(receipt.transaction_hash))
     }
 
@@ -168,6 +172,39 @@ impl ApprovalManager {
         } else {
             Err(eyre::eyre!("API Error: {}", approve_response.msg))
         }
+    }
+
+    async fn poll_allowance_until_updated(
+        &self,
+        token_address: Address,
+        wallet_address: Address,
+        spender_address: Address,
+        required_amount: U256,
+        poll_interval: Duration,
+        max_attempts: usize,
+    ) -> Result<()> {
+        for attempt in 1..=max_attempts {
+            let current_allowance = self
+                .web3
+                .check_allowance(token_address, wallet_address, spender_address)
+                .await?;
+
+            if current_allowance >= required_amount {
+                println!("Allowance updated successfully after {} attempts.", attempt);
+                return Ok(());
+            }
+
+            println!(
+                "Allowance not yet updated (current: {}, required: {}). Retrying... (Attempt {}/{})",
+                current_allowance, required_amount, attempt, max_attempts
+            );
+            sleep(poll_interval).await;
+        }
+
+        Err(eyre::eyre!(
+            "Polling timed out after {} attempts: Allowance not updated",
+            max_attempts
+        ))
     }
 
     fn build_query_string(&self, params: &ApproveParams) -> Result<String> {

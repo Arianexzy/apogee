@@ -1,17 +1,20 @@
-use crate::api::okx::swap::SwapManager;
-use crate::api::okx::utils::web3::Web3Utils;
-use crate::api::okx::{approval::ApprovalManager, quote::QuoteManager};
-use alloy::primitives::{Address, B256, Bytes, U256};
+use crate::api::okx::{
+    approval::ApprovalManager, quote::QuoteManager, swap::SwapManager, track_tx::TrackTxManager,
+    track_tx::TxStatus, utils::web3::Web3Utils,
+};
+use alloy::primitives::{Address, Bytes, TxHash, U256};
 use alloy::providers::{Provider, ProviderBuilder};
 use alloy::rpc::types::{TransactionReceipt, TransactionRequest};
 use eyre::Result;
 use std::str::FromStr;
 use std::sync::Arc;
+use std::time::Duration;
 
 pub struct Aggregator {
     pub approval_manager: ApprovalManager,
     pub quote_manager: QuoteManager,
     pub swap_manager: SwapManager,
+    pub track_tx_manager: TrackTxManager,
 }
 
 impl Aggregator {
@@ -21,7 +24,8 @@ impl Aggregator {
         Ok(Self {
             approval_manager: ApprovalManager::new(web3.clone()),
             quote_manager: QuoteManager::new(web3.clone()),
-            swap_manager: SwapManager::new(web3),
+            swap_manager: SwapManager::new(web3.clone()),
+            track_tx_manager: TrackTxManager::new(web3),
         })
     }
 
@@ -41,9 +45,7 @@ impl Aggregator {
 
         // Check allowance and approve if necessary (skip for native token)
         if from_token != native_token_address {
-            self.approval_manager
-                .approve_token(from_token, amount)
-                .await?;
+            self.approve_token(from_token, amount).await?;
         }
 
         // Get swap transaction data
@@ -51,6 +53,7 @@ impl Aggregator {
             .swap_manager
             .get_swap_transaction(from_token, to_token, amount, wallet_address, slippage)
             .await?;
+
         // TODO: Error handle this properly and avoid the unwrap
         let tx_data = swap_data.tx.ok_or("Failed to get swap tx data").unwrap();
         println!("Swap Tx data received.");
@@ -94,21 +97,42 @@ impl Aggregator {
         println!("Sending transaction...");
         let pending_tx = signed_provider.send_transaction(tx).await?;
         let receipt = pending_tx.get_receipt().await?;
+        println!("Swap Tx Hash: {}", receipt.transaction_hash);
 
-        println!("Transaction Successful.");
-        println!("Tx Hash: {}", receipt.transaction_hash);
+        self.track_transaction(receipt.transaction_hash).await?;
+
         Ok(receipt)
+    }
+
+    pub async fn track_transaction(&self, tx_hash: TxHash) -> Result<()> {
+        // Poll with 5s interval, max 20 attempts (~100s timeout)
+        let poll_result = self
+            .track_tx_manager
+            .poll_transaction_until_finalized(tx_hash, Duration::from_secs(5), 20)
+            .await?;
+
+        if let TxStatus::Success = poll_result.status {
+            println!("Swap confirmed and tracked successfully!");
+        } else {
+            println!("Swap tracking result: {:?}", poll_result);
+        }
+
+        Ok(())
     }
 
     pub async fn approve_token(
         &self,
         token_address: Address,
         amount: U256,
-    ) -> Result<Option<B256>> {
-        Ok(self
+    ) -> Result<()> {
+        let approval_tx_hash = self
             .approval_manager
             .approve_token(token_address, amount)
-            .await?)
+            .await?
+            .unwrap_or_default();
+        println!("Approval Tx Hash: {}", approval_tx_hash);
+        
+        Ok(())
     }
 
     pub async fn get_swap_quote(
