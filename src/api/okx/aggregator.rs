@@ -2,6 +2,7 @@ use crate::api::okx::{
     approval::ApprovalManager, quote::QuoteManager, swap::SwapManager, track_tx::TrackTxManager,
     track_tx::TxStatus, utils::web3::Web3Utils,
 };
+use crate::utils::signer::Signer;
 use alloy::primitives::{Address, Bytes, TxHash, U256};
 use alloy::providers::{Provider, ProviderBuilder};
 use alloy::rpc::types::{TransactionReceipt, TransactionRequest};
@@ -40,7 +41,7 @@ impl Aggregator {
         println!("Executing Swap...");
 
         // Create signer and derive wallet address
-        let signer = self.swap_manager.web3.get_signer();
+        let signer = self.get_signer();
         let wallet_address = signer.wallet_address;
 
         // Check allowance and approve if necessary (skip for native token)
@@ -66,18 +67,8 @@ impl Aggregator {
         let calldata = Bytes::from_str(&tx_data.data.unwrap())?;
 
         // Get Web3 data needed for transaction
-        let gas_limit = self
-            .swap_manager
-            .web3
-            .estimate_gas(wallet_address, tx_to_address, calldata.clone())
-            .await?;
-        println!("Gas Limit received.");
-
-        let nonce = self.swap_manager.web3.get_nonce(wallet_address).await?;
-        println!("Nonce received.");
-
-        let gas_price = self.swap_manager.web3.gas_price().await?;
-        println!("Gas price received.");
+        let (gas_limit, nonce, gas_price) =
+            self.get_web3_data(wallet_address, tx_to_address, calldata.clone()).await?;
 
         // Create signed provider for sending
         let signed_provider = ProviderBuilder::new()
@@ -104,7 +95,7 @@ impl Aggregator {
         Ok(receipt)
     }
 
-    pub async fn track_transaction(&self, tx_hash: TxHash) -> Result<()> {
+    async fn track_transaction(&self, tx_hash: TxHash) -> Result<()> {
         // Poll with 5s interval, max 20 attempts (~100s timeout)
         let poll_result = self
             .track_tx_manager
@@ -120,19 +111,41 @@ impl Aggregator {
         Ok(())
     }
 
-    pub async fn approve_token(
-        &self,
-        token_address: Address,
-        amount: U256,
-    ) -> Result<()> {
+    pub async fn approve_token(&self, token_address: Address, amount: U256) -> Result<()> {
         let approval_tx_hash = self
             .approval_manager
             .approve_token(token_address, amount)
             .await?
             .unwrap_or_default();
         println!("Approval Tx Hash: {}", approval_tx_hash);
-        
+
         Ok(())
+    }
+
+    fn get_signer(&self) -> Signer {
+        self.swap_manager.web3.get_signer()
+    }
+
+    async fn get_web3_data(
+        &self,
+        wallet_address: Address,
+        tx_to_address: Address,
+        calldata: Bytes,
+    ) -> Result<(u64, u64, u128)> {
+        let gas_limit = self
+            .swap_manager
+            .web3
+            .estimate_gas(wallet_address, tx_to_address, calldata.clone())
+            .await?;
+        println!("Gas Limit received.");
+
+        let nonce = self.swap_manager.web3.get_nonce(wallet_address).await?;
+        println!("Nonce received.");
+
+        let gas_price = self.swap_manager.web3.gas_price().await?;
+        println!("Gas price received.");
+
+        Ok((gas_limit, nonce, gas_price))
     }
 
     pub async fn get_swap_quote(

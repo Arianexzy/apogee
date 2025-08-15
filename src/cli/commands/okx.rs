@@ -10,7 +10,6 @@ use eyre::Result;
 
 #[derive(Subcommand)]
 pub enum OkxCommands {
-    ApproveToken,
     ExecuteSwap,
     GetSwapQuote,
     GetSwapTx,
@@ -21,7 +20,6 @@ impl OkxCommands {
         let okx_service = OkxService::new();
 
         match cmd {
-            OkxCommands::ApproveToken => okx_service.approve_token().await?,
             OkxCommands::ExecuteSwap => okx_service.execute_swap().await?,
             OkxCommands::GetSwapQuote => okx_service.get_swap_quote().await?,
             OkxCommands::GetSwapTx => okx_service.get_swap_tx().await?,
@@ -52,21 +50,6 @@ impl OkxService {
         self.aggregator
             .execute_swap(native_token_address, from_token, to_token, amount, slippage)
             .await?;
-        Ok(())
-    }
-
-    pub async fn approve_token(&self) -> Result<()> {
-        let token_address = USDC_ADDRESS;
-        let amount = U256::from(1000);
-
-        let tx_hash = self
-            .aggregator
-            .approve_token(token_address, amount)
-            .await?
-            .unwrap();
-
-        println!("TX Hash: {:?}", tx_hash);
-
         Ok(())
     }
 
