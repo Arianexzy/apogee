@@ -1,21 +1,14 @@
+use super::utils::{helpers, web3::Web3Utils};
 use crate::api::okx::config::OkxConfig;
 use crate::config::okx_base_url;
 use crate::utils::signer::Signer;
-use alloy::primitives::{Address, B256, U256, Bytes};
+use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::providers::{Provider, ProviderBuilder};
 use alloy::rpc::types::TransactionRequest;
-use alloy::sol;
 use eyre::Result;
 use reqwest;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
-
-sol! {
-  #[sol(rpc)]
-  interface IERC20 {
-    function allowance(address owner, address spender) external view returns (uint256);
-  }
-}
+use std::sync::Arc;
 
 #[derive(Serialize)]
 struct ApproveParams {
@@ -37,6 +30,7 @@ struct ApproveResponse<T> {
 }
 
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct ApproveTransactionData {
     pub data: String,
     #[serde(rename = "dexContractAddress")]
@@ -51,14 +45,16 @@ pub struct ApprovalManager {
     config: OkxConfig,
     client: reqwest::Client,
     base_url: String,
+    web3: Arc<Web3Utils>,
 }
 
 impl ApprovalManager {
-    pub fn new() -> Self {
+    pub fn new(web3: Arc<Web3Utils>) -> Self {
         Self {
             config: OkxConfig::new(),
             client: reqwest::Client::new(),
             base_url: okx_base_url(),
+            web3,
         }
     }
 
@@ -72,7 +68,6 @@ impl ApprovalManager {
     /// - `amount`: The amount to approve (as U256).
     pub async fn approve_token(
         &self,
-        rpc_url: &str,
         chain_id: String,
         token_address: Address,
         amount: U256,
@@ -82,51 +77,37 @@ impl ApprovalManager {
             .get_approve_transaction(chain_id, token_address, &amount.to_string())
             .await?;
 
-        // Get spender address
         let spender: Address = approve_data.dex_contract_address.parse()?;
-
-        // Parse calldata
         let calldata: Bytes = approve_data.data.parse()?;
 
         // Create signer and derive wallet address
         let signer = Signer::new();
         let wallet_address = signer.wallet_address;
 
-        // Create plain provider for checks and estimates (no wallet neeeded)
-        let plain_provider = ProviderBuilder::new().connect_http(rpc_url.parse()?);
-
         // Check current allowance
-        let current_allowance =
-            Self::check_allowance(&plain_provider, token_address, wallet_address, spender).await?;
+        let current_allowance = self
+            .web3
+            .check_allowance(token_address, wallet_address, spender)
+            .await?;
         if current_allowance >= amount {
             println!("Sufficent allowance already exists");
             return Ok(None);
         }
         println!("Insufficient allowance, approving tokens...");
 
-        // Estimate gas limit
-        let tx_for_gas_estimate = TransactionRequest::default()
-            .from(wallet_address)
-            .to(token_address)
-            .input(calldata.clone().into())
-            .value(U256::ZERO);
-        let gas_limit = plain_provider
-            .estimate_gas(tx_for_gas_estimate)
+        // Get Web3 data
+        let gas_limit = self
+            .web3
+            .estimate_gas(wallet_address, token_address, calldata.clone())
             .await?;
+        let gas_price = self.web3.gas_price().await?;
+        let nonce = self.web3.get_nonce(wallet_address).await?;
 
-        // Get current gas price
-        let gas_price = plain_provider.get_gas_price().await?;
-
-        // Get current nonce
-        let nonce = plain_provider
-            .get_transaction_count(wallet_address)
-            .await?;
-        
         // Create signed provider for sending
         let signed_provider = ProviderBuilder::new()
             .wallet(signer.signing_key)
-            .connect_http(rpc_url.parse()?);
-        
+            .connect_http(self.web3.rpc_url().parse()?);
+
         // Build tx request
         let tx = TransactionRequest::default()
             .to(token_address)
@@ -135,27 +116,12 @@ impl ApprovalManager {
             .gas_limit(gas_limit)
             .gas_price(gas_price)
             .nonce(nonce);
-        
+
         // Send tx and wait for receipt
         let pending_tx = signed_provider.send_transaction(tx).await?;
         let receipt = pending_tx.get_receipt().await?;
-        
+
         Ok(Some(receipt.transaction_hash))
-    }
-
-    async fn check_allowance(
-        provider: impl Provider,
-        token_address: Address,
-        wallet_address: Address,
-        spender_address: Address,
-    ) -> Result<U256> {
-        let token_contract = IERC20::new(token_address, &provider);
-        let allowance = token_contract
-            .allowance(wallet_address, spender_address)
-            .call()
-            .await?;
-
-        Ok(allowance)
     }
 
     async fn get_approve_transaction(
@@ -166,6 +132,7 @@ impl ApprovalManager {
     ) -> Result<ApproveTransactionData> {
         let path = "dex/aggregator/approve-transaction";
         let request_path = format!("/api/v5/{}", path);
+        let url = format!("{}{}", self.base_url, path);
 
         let params = ApproveParams {
             chain_index: chain_id.clone(),
@@ -180,13 +147,11 @@ impl ApprovalManager {
             .config
             .get_headers("GET", &request_path, Some(&query_string))?;
 
-        let url = format!("{}{}", self.base_url, path);
-
         let response = self
             .client
             .get(&url)
             .query(&params)
-            .headers(self.headers_to_reqwest(headers)?)
+            .headers(helpers::headers_to_reqwest(headers)?)
             .send()
             .await?;
 
@@ -225,20 +190,5 @@ impl ApprovalManager {
             .join("&");
 
         Ok(query)
-    }
-
-    fn headers_to_reqwest(
-        &self,
-        headers: HashMap<String, String>,
-    ) -> Result<reqwest::header::HeaderMap> {
-        let mut header_map = reqwest::header::HeaderMap::new();
-
-        for (key, value) in headers {
-            let header_name = reqwest::header::HeaderName::from_bytes(key.as_bytes())?;
-            let header_value = reqwest::header::HeaderValue::from_str(&value)?;
-            header_map.insert(header_name, header_value);
-        }
-
-        Ok(header_map)
     }
 }

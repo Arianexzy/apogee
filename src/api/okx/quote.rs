@@ -1,4 +1,4 @@
-use super::utils;
+use super::utils::helpers;
 use crate::api::okx::config::OkxConfig;
 use crate::config::okx_base_url;
 use alloy::primitives::{Address, U256};
@@ -27,6 +27,7 @@ struct QuoteResponse<T> {
 
 /// Token information (matches 'fromToken' and 'toToken' in response).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct TokenInfo {
     #[serde(rename = "tokenContractAddress")]
     pub token_contract_address: Option<String>,
@@ -43,6 +44,7 @@ pub struct TokenInfo {
 
 /// DEX protocol info (nested in subRouterList > dexProtocol).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct DexProtocol {
     #[serde(rename = "dexName")]
     pub dex_name: Option<String>,
@@ -51,6 +53,7 @@ pub struct DexProtocol {
 
 /// Sub-router info (nested in dexRouterList > subRouterList).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct SubRouter {
     #[serde(rename = "dexProtocol")]
     pub dex_protocol: Option<Vec<DexProtocol>>,
@@ -62,6 +65,7 @@ pub struct SubRouter {
 
 /// DEX router info (nested in dexRouterList).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct DexRouter {
     pub router: Option<String>,
     #[serde(rename = "routerPercent")]
@@ -72,6 +76,7 @@ pub struct DexRouter {
 
 /// Quote comparison info (nested in quoteCompareList).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct QuoteCompare {
     #[serde(rename = "dexName")]
     pub dex_name: Option<String>,
@@ -87,6 +92,7 @@ pub struct QuoteCompare {
 
 /// Main quote data (matches the inner object in 'data' array).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct QuoteData {
     #[serde(rename = "chainIndex")]
     pub chain_index: Option<String>,
@@ -164,7 +170,7 @@ impl QuoteManager {
             .client
             .get(&url)
             .query(&params)
-            .headers(utils::headers_to_reqwest(headers)?)
+            .headers(helpers::headers_to_reqwest(headers)?)
             .send()
             .await?;
 

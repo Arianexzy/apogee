@@ -1,0 +1,75 @@
+use alloy::rpc::types::TransactionRequest;
+use alloy::sol;
+use alloy::{
+    network::Ethereum,
+    primitives::{Address, Bytes, U256},
+    providers::{DynProvider, Provider, ProviderBuilder},
+};
+use eyre::Result;
+
+sol! {
+  #[sol(rpc)]
+  interface IERC20 {
+    function allowance(address owner, address spender) external view returns (uint256);
+  }
+}
+
+pub struct Web3Utils {
+    provider: DynProvider<Ethereum>,
+    rpc_url: String,
+}
+
+impl Web3Utils {
+    pub fn new(rpc_url: String) -> Result<Self> {
+        let url = rpc_url.parse()?;
+        let provider = ProviderBuilder::new().connect_http(url);
+        let dyn_provider = DynProvider::new(provider);
+
+        Ok(Self {
+            provider: dyn_provider,
+            rpc_url,
+        })
+    }
+
+    pub fn rpc_url(&self) -> &str {
+        &self.rpc_url
+    }
+
+    pub async fn estimate_gas(
+        &self,
+        wallet_address: Address,
+        token_address: Address,
+        calldata: Bytes,
+    ) -> Result<u64> {
+        let tx = TransactionRequest::default()
+            .from(wallet_address)
+            .to(token_address)
+            .input(calldata.into());
+        let gas = self.provider.estimate_gas(tx).await?;
+
+        Ok(gas)
+    }
+
+    pub async fn get_nonce(&self, wallet_address: Address) -> Result<u64> {
+        Ok(self.provider.get_transaction_count(wallet_address).await?)
+    }
+
+    pub async fn gas_price(&self) -> Result<u128> {
+        Ok(self.provider.get_gas_price().await?)
+    }
+
+    pub async fn check_allowance(
+        &self,
+        token_address: Address,
+        wallet_address: Address,
+        spender_address: Address,
+    ) -> Result<U256> {
+        let token_contract = IERC20::new(token_address, &self.provider);
+        let allowance = token_contract
+            .allowance(wallet_address, spender_address)
+            .call()
+            .await?;
+
+        Ok(allowance)
+    }
+}

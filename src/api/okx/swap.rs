@@ -1,11 +1,11 @@
-use super::utils;
+use super::utils::{helpers, web3::Web3Utils};
 use crate::api::okx::config::OkxConfig;
 use crate::config::okx_base_url;
 use crate::utils::signer::Signer;
 use alloy::primitives::{Address, U256};
 use eyre::Result;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
 #[derive(Serialize)]
 pub struct SwapParams {
@@ -30,6 +30,7 @@ struct SwapResponse<T> {
 
 /// Token information (matches 'fromToken' and 'toToken').
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct TokenInfo {
     #[serde(rename = "tokenContractAddress")]
     pub token_contract_address: Option<String>,
@@ -46,6 +47,7 @@ pub struct TokenInfo {
 
 /// DEX protocol info (nested in subRouterList > dexProtocol).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct DexProtocol {
     #[serde(rename = "dexName")]
     pub dex_name: Option<String>,
@@ -54,6 +56,7 @@ pub struct DexProtocol {
 
 /// Sub-router info (nested in dexRouterList > subRouterList).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct SubRouter {
     #[serde(rename = "dexProtocol")]
     pub dex_protocol: Option<Vec<DexProtocol>>,
@@ -65,6 +68,7 @@ pub struct SubRouter {
 
 /// DEX router info (nested in dexRouterList).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct DexRouter {
     pub router: Option<String>,
     #[serde(rename = "routerPercent")]
@@ -75,6 +79,7 @@ pub struct DexRouter {
 
 /// Quote comparison info (nested in quoteCompareList).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct QuoteCompare {
     #[serde(rename = "dexName")]
     pub dex_name: Option<String>,
@@ -90,6 +95,7 @@ pub struct QuoteCompare {
 
 /// Transaction data (matches 'tx' object).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct TxData {
     pub data: Option<String>, // Calldata for the swap
     pub from: Option<String>,
@@ -114,6 +120,7 @@ pub struct TxData {
 
 /// Router result (matches 'routerResult', similar to quote data).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct RouterResult {
     #[serde(rename = "chainIndex")]
     pub chain_index: Option<String>,
@@ -146,6 +153,7 @@ pub struct RouterResult {
 
 /// Main swap data (inner object in 'data' array).
 #[derive(Deserialize, Debug)]
+#[allow(dead_code)]
 pub struct SwapData {
     #[serde(rename = "routerResult")]
     pub router_result: Option<RouterResult>,
@@ -159,14 +167,16 @@ pub struct SwapManager {
     config: OkxConfig,
     client: reqwest::Client,
     base_url: String,
+    web3: Arc<Web3Utils>,
 }
 
 impl SwapManager {
-    pub fn new() -> Self {
+    pub fn new(web3: Arc<Web3Utils>) -> Self {
         Self {
             config: OkxConfig::new(),
             client: reqwest::Client::new(),
             base_url: okx_base_url(),
+            web3,
         }
     }
 
@@ -202,7 +212,7 @@ impl SwapManager {
             .client
             .get(&url)
             .query(&params)
-            .headers(utils::headers_to_reqwest(headers)?)
+            .headers(helpers::headers_to_reqwest(headers)?)
             .send()
             .await?;
 

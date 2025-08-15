@@ -1,4 +1,4 @@
-use crate::api::okx::utils;
+use super::utils::helpers;
 use crate::config::{okx_api_key, okx_api_passphrase, okx_project_id, okx_secret_key};
 use base64::{Engine as _, engine::general_purpose};
 use eyre::Result;
@@ -29,7 +29,7 @@ impl OkxConfig {
         request_path: &str,
         query_string: Option<&str>,
     ) -> Result<HashMap<String, String>> {
-        let timestamp = utils::timestamp();
+        let timestamp = helpers::timestamp();
         
         // For GET requests, query parameters are included in the request path for signature
         let full_path = if let Some(query) = query_string {
