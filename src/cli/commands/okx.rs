@@ -11,8 +11,6 @@ use eyre::Result;
 #[derive(Subcommand)]
 pub enum OkxCommands {
     ExecuteSwap,
-    GetSwapQuote,
-    GetSwapTx,
 }
 
 impl OkxCommands {
@@ -21,8 +19,6 @@ impl OkxCommands {
 
         match cmd {
             OkxCommands::ExecuteSwap => okx_service.execute_swap().await?,
-            OkxCommands::GetSwapQuote => okx_service.get_swap_quote().await?,
-            OkxCommands::GetSwapTx => okx_service.get_swap_tx().await?,
         };
 
         Ok(())
@@ -50,33 +46,6 @@ impl OkxService {
         self.aggregator
             .execute_swap(native_token_address, from_token, to_token, amount, slippage)
             .await?;
-        Ok(())
-    }
-
-    pub async fn get_swap_quote(&self) -> Result<()> {
-        let from_token = USDC_ADDRESS;
-        let to_token = WETH_ADDRESS;
-        let amount = U256::from(1000000);
-        let slippage = "0.005".to_string();
-
-        self.aggregator
-            .get_swap_quote(from_token, to_token, amount, slippage)
-            .await?;
-
-        Ok(())
-    }
-
-    pub async fn get_swap_tx(&self) -> Result<()> {
-        let from_token = USDC_ADDRESS;
-        let to_token = WETH_ADDRESS;
-        let amount = U256::from(10000000);
-        let wallet_address = get_apogee_wallet_address();
-        let slippage = "0.005".to_string();
-
-        self.aggregator
-            .get_swap_transaction(from_token, to_token, amount, wallet_address, slippage)
-            .await?;
-
         Ok(())
     }
 }

@@ -6,6 +6,7 @@ use crate::utils::signer::Signer;
 use alloy::primitives::{Address, Bytes, TxHash, U256};
 use alloy::providers::{Provider, ProviderBuilder};
 use alloy::rpc::types::{TransactionReceipt, TransactionRequest};
+use alloy::transports::http::reqwest::Url;
 use eyre::Result;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -13,6 +14,7 @@ use std::time::Duration;
 
 pub struct Aggregator {
     pub approval_manager: ApprovalManager,
+    #[allow(dead_code)]
     pub quote_manager: QuoteManager,
     pub swap_manager: SwapManager,
     pub track_tx_manager: TrackTxManager,
@@ -67,8 +69,9 @@ impl Aggregator {
         let calldata = Bytes::from_str(&tx_data.data.unwrap())?;
 
         // Get Web3 data needed for transaction
-        let (gas_limit, nonce, gas_price) =
-            self.get_web3_data(wallet_address, tx_to_address, calldata.clone()).await?;
+        let (gas_limit, nonce, gas_price) = self
+            .get_web3_data(wallet_address, tx_to_address, calldata.clone())
+            .await?;
 
         // Create signed provider for sending
         let signed_provider = ProviderBuilder::new()
@@ -95,23 +98,7 @@ impl Aggregator {
         Ok(receipt)
     }
 
-    async fn track_transaction(&self, tx_hash: TxHash) -> Result<()> {
-        // Poll with 5s interval, max 20 attempts (~100s timeout)
-        let poll_result = self
-            .track_tx_manager
-            .poll_transaction_until_finalized(tx_hash, Duration::from_secs(5), 20)
-            .await?;
-
-        if let TxStatus::Success = poll_result.status {
-            println!("Swap confirmed and tracked successfully!");
-        } else {
-            println!("Swap tracking result: {:?}", poll_result);
-        }
-
-        Ok(())
-    }
-
-    pub async fn approve_token(&self, token_address: Address, amount: U256) -> Result<()> {
+    async fn approve_token(&self, token_address: Address, amount: U256) -> Result<()> {
         let approval_tx_hash = self
             .approval_manager
             .approve_token(token_address, amount)
@@ -148,37 +135,22 @@ impl Aggregator {
         Ok((gas_limit, nonce, gas_price))
     }
 
-    pub async fn get_swap_quote(
-        &self,
-        from_token: Address,
-        to_token: Address,
-        amount: U256,
-        slippage: String,
-    ) -> Result<()> {
-        let quote_data = self
-            .quote_manager
-            .get_swap_quote(from_token, to_token, amount, slippage)
+    // async fn rpc_url(&self) -> Result<Url> {
+    //     self.swap_manager.web3.rpc_url().parse()?
+    // }
+
+    async fn track_transaction(&self, tx_hash: TxHash) -> Result<()> {
+        // Poll with 5s interval, max 20 attempts (~100s timeout)
+        let poll_result = self
+            .track_tx_manager
+            .poll_transaction_until_finalized(tx_hash, Duration::from_secs(5), 20)
             .await?;
 
-        println!("Quote Data: {:?}", quote_data);
-
-        Ok(())
-    }
-
-    pub async fn get_swap_transaction(
-        &self,
-        from_token: Address,
-        to_token: Address,
-        amount: U256,
-        wallet_address: Address,
-        slippage: String,
-    ) -> Result<()> {
-        let swap_data = self
-            .swap_manager
-            .get_swap_transaction(from_token, to_token, amount, wallet_address, slippage)
-            .await?;
-
-        println!("Swap Data: {:?}", swap_data);
+        if let TxStatus::Success = poll_result.status {
+            println!("Swap confirmed and tracked successfully!");
+        } else {
+            println!("Swap tracking result: {:?}", poll_result);
+        }
 
         Ok(())
     }
