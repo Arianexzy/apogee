@@ -1,3 +1,4 @@
+use super::utils;
 use crate::api::okx::config::OkxConfig;
 use crate::config::okx_base_url;
 use crate::utils::signer::Signer;
@@ -15,17 +16,19 @@ pub struct SwapParams {
     #[serde(rename = "toTokenAddress")]
     to_token: String,
     amount: String,
+    #[serde(rename = "userWalletAddress")]
+    wallet_address: String,
     slippage: String,
 }
 
 #[derive(Deserialize, Debug)]
-struct QuoteResponse<T> {
+struct SwapResponse<T> {
     code: String,
     msg: String,
     data: Vec<T>,
 }
 
-/// Token information (matches 'fromToken' and 'toToken' in response).
+/// Token information (matches 'fromToken' and 'toToken').
 #[derive(Deserialize, Debug)]
 pub struct TokenInfo {
     #[serde(rename = "tokenContractAddress")]
@@ -85,9 +88,33 @@ pub struct QuoteCompare {
     pub price_impact_percentage: Option<String>,
 }
 
-/// Main quote data (matches the inner object in 'data' array).
+/// Transaction data (matches 'tx' object).
 #[derive(Deserialize, Debug)]
-pub struct QuoteData {
+pub struct TxData {
+    pub data: Option<String>, // Calldata for the swap
+    pub from: Option<String>,
+    pub gas: Option<String>,
+    #[serde(rename = "gasPrice")]
+    pub gas_price: Option<String>,
+    #[serde(rename = "maxPriorityFeePerGas")]
+    pub max_priority_fee_per_gas: Option<String>,
+    #[serde(rename = "maxSpendAmount")]
+    pub max_spend_amount: Option<String>,
+    #[serde(rename = "minReceiveAmount")]
+    pub min_receive_amount: Option<String>,
+    #[serde(rename = "signatureData")]
+    pub signature_data: Option<Vec<String>>,
+    pub slippage: Option<String>,
+    pub to: Option<String>,
+    pub value: Option<String>,
+    // Capture extras if any
+    #[serde(flatten)]
+    pub extra: HashMap<String, serde_json::Value>,
+}
+
+/// Router result (matches 'routerResult', similar to quote data).
+#[derive(Deserialize, Debug)]
+pub struct RouterResult {
     #[serde(rename = "chainIndex")]
     pub chain_index: Option<String>,
     #[serde(rename = "chainId")]
@@ -112,9 +139,18 @@ pub struct QuoteData {
     pub from_token: Option<TokenInfo>,
     #[serde(rename = "toToken")]
     pub to_token: Option<TokenInfo>,
-    #[serde(rename = "originToTokenAmount")]
-    pub origin_to_token_amount: Option<String>, // Present in docs/example, missing here
     // Capture unknowns like "contextSlot"
+    #[serde(flatten)]
+    pub extra: HashMap<String, serde_json::Value>,
+}
+
+/// Main swap data (inner object in 'data' array).
+#[derive(Deserialize, Debug)]
+pub struct SwapData {
+    #[serde(rename = "routerResult")]
+    pub router_result: Option<RouterResult>,
+    pub tx: Option<TxData>,
+    // Capture any extras
     #[serde(flatten)]
     pub extra: HashMap<String, serde_json::Value>,
 }
@@ -134,15 +170,16 @@ impl SwapManager {
         }
     }
 
-    pub async fn get_swap_quote(
+    pub async fn get_swap_transaction(
         &self,
         chain_id: String,
         from_token: Address,
         to_token: Address,
         amount: U256,
+        wallet_address: Address,
         slippage: String,
-    ) -> Result<QuoteData> {
-        let path = "dex/aggregator/quote";
+    ) -> Result<SwapData> {
+        let path = "dex/aggregator/swap";
         let request_path = format!("/api/v5/{}", path);
         let url = format!("{}{}", self.base_url, path);
 
@@ -151,6 +188,7 @@ impl SwapManager {
             from_token: format!("{:?}", from_token),
             to_token: format!("{:?}", to_token),
             amount: amount.to_string(),
+            wallet_address: format!("{:?}", wallet_address),
             slippage,
         };
 
@@ -164,7 +202,7 @@ impl SwapManager {
             .client
             .get(&url)
             .query(&params)
-            .headers(self.headers_to_reqwest(headers)?)
+            .headers(utils::headers_to_reqwest(headers)?)
             .send()
             .await?;
 
@@ -174,8 +212,8 @@ impl SwapManager {
             return Err(eyre::eyre!("HTTP Error {}: {}", status, response_text));
         }
 
-        let quote_response: QuoteResponse<QuoteData> = serde_json::from_str(&response_text)
-            .map_err(|e| {
+        let swap_response: SwapResponse<SwapData> =
+            serde_json::from_str(&response_text).map_err(|e| {
                 eyre::eyre!(
                     "Deserialization error: {}. Raw response: {}",
                     e,
@@ -183,14 +221,14 @@ impl SwapManager {
                 )
             })?;
 
-        if quote_response.code == "0" {
-            quote_response
+        if swap_response.code == "0" {
+            swap_response
                 .data
                 .into_iter()
                 .next()
-                .ok_or_else(|| eyre::eyre!("No quote data returned"))
+                .ok_or_else(|| eyre::eyre!("No swap data returned"))
         } else {
-            Err(eyre::eyre!("API Error: {}", quote_response.msg))
+            Err(eyre::eyre!("API Error: {}", swap_response.msg))
         }
     }
 
@@ -200,6 +238,7 @@ impl SwapManager {
             ("fromTokenAddress", &params.from_token),
             ("toTokenAddress", &params.to_token),
             ("amount", &params.amount),
+            ("userWalletAddress", &params.wallet_address),
             ("slippage", &params.slippage),
         ];
 
@@ -210,20 +249,5 @@ impl SwapManager {
             .join("&");
 
         Ok(query)
-    }
-
-    fn headers_to_reqwest(
-        &self,
-        headers: HashMap<String, String>,
-    ) -> Result<reqwest::header::HeaderMap> {
-        let mut header_map = reqwest::header::HeaderMap::new();
-
-        for (key, value) in headers {
-            let header_name = reqwest::header::HeaderName::from_bytes(key.as_bytes())?;
-            let header_value = reqwest::header::HeaderValue::from_str(&value)?;
-            header_map.insert(header_name, header_value);
-        }
-
-        Ok(header_map)
     }
 }
