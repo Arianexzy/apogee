@@ -171,7 +171,7 @@ pub struct SwapData {
 
 pub struct SwapManager {
     client: OkxClient,
-    pub web3: Arc<Web3Utils>,
+    web3: Arc<Web3Utils>,
 }
 
 impl SwapManager {

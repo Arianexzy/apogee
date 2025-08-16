@@ -132,11 +132,13 @@ pub struct QuoteData {
     pub extra: HashMap<String, serde_json::Value>,
 }
 
+#[allow(dead_code)]
 pub struct QuoteManager {
     client: OkxClient,
     web3: Arc<Web3Utils>,
 }
 
+#[allow(dead_code)]
 impl QuoteManager {
     pub fn new(web3: Arc<Web3Utils>) -> Self {
         Self {

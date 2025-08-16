@@ -146,7 +146,6 @@ impl ApprovalManager {
                 println!("Allowance updated successfully after {} attempts.", attempt);
                 return Ok(());
             }
-
             println!(
                 "Allowance not yet updated (current: {}, required: {}). Retrying... (Attempt {}/{})",
                 current_allowance, required_amount, attempt, max_attempts

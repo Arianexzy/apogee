@@ -34,10 +34,6 @@ impl Web3Utils {
         })
     }
 
-    pub fn rpc_url(&self) -> &str {
-        &self.rpc_url
-    }
-
     pub fn chain_id(&self) -> String {
         self.chain_id.clone()
     }

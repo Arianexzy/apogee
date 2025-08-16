@@ -1,7 +1,7 @@
 /// THIS IS FOR TESTING ONLY!!! THESE COMMANDS SHOULD BE DELETED IN PRODUCTION
 use crate::{
     api::okx::aggregator::Aggregator,
-    config::{base_chain_id, base_http_rpc_url_as_str, get_apogee_wallet_address},
+    config::{base_chain_id, base_http_rpc_url_as_str},
     dex::base::addresses::{ETH_ADDRESS, USDC_ADDRESS, WETH_ADDRESS},
 };
 use alloy::primitives::U256;
