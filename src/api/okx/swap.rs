@@ -95,7 +95,7 @@ pub struct QuoteCompare {
 /// Transaction data (matches 'tx' object).
 #[derive(Deserialize, Debug)]
 #[allow(dead_code)]
-pub struct TxData {
+pub struct SwapTxData {
     pub data: Option<String>, // Calldata for the swap
     pub from: Option<String>,
     pub gas: Option<String>,
@@ -156,7 +156,7 @@ pub struct RouterResult {
 pub struct SwapData {
     #[serde(rename = "routerResult")]
     pub router_result: Option<RouterResult>,
-    pub tx: Option<TxData>,
+    pub tx: Option<SwapTxData>,
     // Capture any extras
     #[serde(flatten)]
     pub extra: HashMap<String, serde_json::Value>,

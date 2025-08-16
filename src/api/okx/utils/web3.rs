@@ -83,4 +83,29 @@ impl Web3Utils {
 
         Ok(allowance)
     }
+
+    pub fn create_signed_provider(&self, signer: Signer) -> Result<DynProvider<Ethereum>> {
+      let inner = ProviderBuilder::new()
+            .wallet(signer.signing_key)
+            .connect_http(self.rpc_url.parse()?);
+      
+      Ok(DynProvider::new(inner))
+    }
+
+    pub fn build_tx_request(
+        &self,
+        tx_to_address: Address,
+        calldata: Bytes,
+        gas_limit: u64,
+        nonce: u64,
+        gas_price: u128,
+    ) -> TransactionRequest {
+        TransactionRequest::default()
+            .to(tx_to_address)
+            .input(calldata.into())
+            .value(U256::ZERO)
+            .gas_limit(gas_limit)
+            .gas_price(gas_price)
+            .nonce(nonce)
+    }
 }

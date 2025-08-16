@@ -1,23 +1,24 @@
 use crate::api::okx::{
-    approval::ApprovalManager, quote::QuoteManager, swap::SwapManager, track_tx::TrackTxManager,
-    track_tx::TxStatus, utils::web3::Web3Utils,
+    approval::ApprovalManager,
+    swap::{SwapManager, SwapTxData},
+    track_tx::TrackTxManager,
+    utils::web3::Web3Utils,
 };
+use crate::utils::helpers::convert_string_address_to_alloy_address;
 use crate::utils::signer::Signer;
 use alloy::primitives::{Address, Bytes, TxHash, U256};
-use alloy::providers::{Provider, ProviderBuilder};
+use alloy::providers::Provider;
 use alloy::rpc::types::{TransactionReceipt, TransactionRequest};
-use alloy::transports::http::reqwest::Url;
-use eyre::Result;
+use eyre::{Result, eyre};
 use std::str::FromStr;
 use std::sync::Arc;
 use std::time::Duration;
 
 pub struct Aggregator {
-    pub approval_manager: ApprovalManager,
-    #[allow(dead_code)]
-    pub quote_manager: QuoteManager,
-    pub swap_manager: SwapManager,
-    pub track_tx_manager: TrackTxManager,
+    approval: ApprovalManager,
+    swap: SwapManager,
+    tracker: TrackTxManager,
+    web3: Arc<Web3Utils>,
 }
 
 impl Aggregator {
@@ -25,10 +26,10 @@ impl Aggregator {
         let web3 = Arc::new(Web3Utils::new(rpc_url, chain_id)?);
 
         Ok(Self {
-            approval_manager: ApprovalManager::new(web3.clone()),
-            quote_manager: QuoteManager::new(web3.clone()),
-            swap_manager: SwapManager::new(web3.clone()),
-            track_tx_manager: TrackTxManager::new(web3),
+            approval: ApprovalManager::new(web3.clone()),
+            swap: SwapManager::new(web3.clone()),
+            tracker: TrackTxManager::new(web3.clone()),
+            web3,
         })
     }
 
@@ -42,115 +43,118 @@ impl Aggregator {
     ) -> Result<TransactionReceipt> {
         println!("Executing Swap...");
 
-        // Create signer and derive wallet address
-        let signer = self.get_signer();
-        let wallet_address = signer.wallet_address;
-
-        // Check allowance and approve if necessary (skip for native token)
+        // Check allowance (skip for native token)
         if from_token != native_token_address {
-            self.approve_token(from_token, amount).await?;
+            self.approve_if_needed(from_token, amount).await?;
         }
 
-        // Get swap transaction data
-        let swap_data = self
-            .swap_manager
-            .get_swap_transaction(from_token, to_token, amount, wallet_address, slippage)
+        let signer = self.web3.get_signer();
+        let wallet = signer.wallet_address;
+
+        let swap_tx = self
+            .build_swap_transaction(from_token, to_token, amount, wallet, slippage)
             .await?;
 
-        // TODO: Error handle this properly and avoid the unwrap
-        let tx_data = swap_data.tx.ok_or("Failed to get swap tx data").unwrap();
-        println!("Swap Tx data received.");
-
-        // Convert tx `to` field from String to Address
-        let tx_to_address =
-            Address::parse_checksummed(tx_data.to.unwrap(), None).expect("valid checksum");
-
-        // Convert tx `data` field from String to Bytes to be used as calldata
-        let calldata = Bytes::from_str(&tx_data.data.unwrap())?;
-
-        // Get Web3 data needed for transaction
-        let (gas_limit, nonce, gas_price) = self
-            .get_web3_data(wallet_address, tx_to_address, calldata.clone())
+        let receipt = self.send_transaction(signer, swap_tx).await?;
+        self.track_tx_until_confirmed(receipt.transaction_hash)
             .await?;
-
-        // Create signed provider for sending
-        let signed_provider = ProviderBuilder::new()
-            .wallet(signer.signing_key)
-            .connect_http(self.swap_manager.web3.rpc_url().parse()?);
-
-        // Build tx request
-        let tx = TransactionRequest::default()
-            .to(tx_to_address)
-            .input(calldata.into())
-            .value(U256::ZERO)
-            .gas_limit(gas_limit)
-            .gas_price(gas_price)
-            .nonce(nonce);
-
-        // Send tx and wait for receipt
-        println!("Sending transaction...");
-        let pending_tx = signed_provider.send_transaction(tx).await?;
-        let receipt = pending_tx.get_receipt().await?;
-        println!("Swap Tx Hash: {}", receipt.transaction_hash);
-
-        self.track_transaction(receipt.transaction_hash).await?;
 
         Ok(receipt)
     }
 
-    async fn approve_token(&self, token_address: Address, amount: U256) -> Result<()> {
-        let approval_tx_hash = self
-            .approval_manager
-            .approve_token(token_address, amount)
-            .await?
-            .unwrap_or_default();
-        println!("Approval Tx Hash: {}", approval_tx_hash);
-
+    async fn approve_if_needed(&self, token_address: Address, amount: U256) -> Result<()> {
+        if let Some(tx_hash) = self.approval.approve_token(token_address, amount).await? {
+            println!("Approval tx: {}", tx_hash);
+        }
         Ok(())
     }
 
-    fn get_signer(&self) -> Signer {
-        self.swap_manager.web3.get_signer()
+    async fn build_swap_transaction(
+        &self,
+        from_token: Address,
+        to_token: Address,
+        amount: U256,
+        wallet: Address,
+        slippage: String,
+    ) -> Result<TransactionRequest> {
+        println!("Building swap transaction...");
+
+        let swap_data = self
+            .swap
+            .get_swap_transaction(from_token, to_token, amount, wallet, slippage)
+            .await?;
+
+        let (tx_to_address, calldata) = self.parse_swap_tx_data(swap_data.tx)?;
+
+        let (gas_limit, nonce, gas_price) = self
+            .get_tx_params(wallet, tx_to_address, calldata.clone())
+            .await?;
+
+        let tx = self
+            .web3
+            .build_tx_request(tx_to_address, calldata, gas_limit, nonce, gas_price);
+
+        Ok(tx)
     }
 
-    async fn get_web3_data(
+    fn parse_swap_tx_data(&self, tx_data: Option<SwapTxData>) -> Result<(Address, Bytes)> {
+        let tx_data = tx_data.ok_or(eyre::eyre!("Failed to get swap tx data"))?;
+
+        let tx_to_address = convert_string_address_to_alloy_address(
+            tx_data.to.ok_or(eyre!("Missing tx `to` address"))?,
+        );
+
+        // Convert tx `data` field from String to Bytes to be used as calldata
+        let calldata = Bytes::from_str(&tx_data.data.ok_or(eyre!("Missing tx 'data' field"))?)
+            .map_err(|e| eyre!("Failed to parse calldata: {}", e))?;
+
+        Ok((tx_to_address, calldata))
+    }
+
+    async fn get_tx_params(
         &self,
         wallet_address: Address,
         tx_to_address: Address,
         calldata: Bytes,
     ) -> Result<(u64, u64, u128)> {
         let gas_limit = self
-            .swap_manager
             .web3
             .estimate_gas(wallet_address, tx_to_address, calldata.clone())
             .await?;
-        println!("Gas Limit received.");
 
-        let nonce = self.swap_manager.web3.get_nonce(wallet_address).await?;
-        println!("Nonce received.");
-
-        let gas_price = self.swap_manager.web3.gas_price().await?;
-        println!("Gas price received.");
+        let nonce = self.web3.get_nonce(wallet_address).await?;
+        let gas_price = self.web3.gas_price().await?;
 
         Ok((gas_limit, nonce, gas_price))
     }
 
-    // async fn rpc_url(&self) -> Result<Url> {
-    //     self.swap_manager.web3.rpc_url().parse()?
-    // }
+    async fn send_transaction(
+        &self,
+        signer: Signer,
+        tx: TransactionRequest,
+    ) -> Result<TransactionReceipt> {
+        println!("Sending transaction...");
+        let signed_provider = self.web3.create_signed_provider(signer)?;
+        let pending_tx = signed_provider.send_transaction(tx).await?;
+        let receipt = pending_tx.get_receipt().await?;
+        println!("Swap Tx Hash: {}", receipt.transaction_hash);
 
-    async fn track_transaction(&self, tx_hash: TxHash) -> Result<()> {
-        // Poll with 5s interval, max 20 attempts (~100s timeout)
+        Ok(receipt)
+    }
+
+    async fn track_tx_until_confirmed(&self, tx_hash: TxHash) -> Result<()> {
+        let interval_in_secs = 5;
+        let max_attempts = 20;
         let poll_result = self
-            .track_tx_manager
-            .poll_transaction_until_finalized(tx_hash, Duration::from_secs(5), 20)
+            .tracker
+            .poll_transaction_until_finalized(
+                tx_hash,
+                Duration::from_secs(interval_in_secs),
+                max_attempts,
+            )
             .await?;
 
-        if let TxStatus::Success = poll_result.status {
-            println!("Swap confirmed and tracked successfully!");
-        } else {
-            println!("Swap tracking result: {:?}", poll_result);
-        }
+        println!("Swap status: {:?}", poll_result.status);
 
         Ok(())
     }

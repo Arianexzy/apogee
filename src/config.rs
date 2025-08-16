@@ -1,4 +1,5 @@
 use crate::cli::commands::keystore::KeystoreService;
+use crate::utils::helpers::convert_string_address_to_alloy_address;
 use alloy::{
     primitives::Address,
     providers::{Provider, ProviderBuilder, WsConnect},
@@ -17,7 +18,7 @@ pub fn load_env() {
 pub fn get_apogee_wallet_address() -> Address {
     let wallet_address =
         env::var("APOGEE_WALLET_ADDRESS").expect("APOGEE_WALLET_ADDRESS is not set");
-    Address::parse_checksummed(wallet_address, None).expect("valid checksum")
+    convert_string_address_to_alloy_address(wallet_address)
 }
 
 pub fn password() -> String {
@@ -72,17 +73,17 @@ pub fn okx_base_url() -> String {
 }
 
 pub fn okx_api_key() -> String {
-  env::var("OKX_API_KEY").expect("OKX_API_KEY is not set")
+    env::var("OKX_API_KEY").expect("OKX_API_KEY is not set")
 }
 
 pub fn okx_secret_key() -> String {
-  env::var("OKX_SECRET_KEY").expect("OKX_SECRET_KEY is not set")
+    env::var("OKX_SECRET_KEY").expect("OKX_SECRET_KEY is not set")
 }
 
 pub fn okx_api_passphrase() -> String {
-  env::var("OKX_API_PASSPHRASE").expect("OKX_API_PASSPHRASE is not set")
+    env::var("OKX_API_PASSPHRASE").expect("OKX_API_PASSPHRASE is not set")
 }
 
 pub fn okx_project_id() -> String {
-  env::var("OKX_PROJECT_ID").expect("OKX_PROJECT_ID is not set")
+    env::var("OKX_PROJECT_ID").expect("OKX_PROJECT_ID is not set")
 }
