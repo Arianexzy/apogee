@@ -119,67 +119,18 @@ impl TrackTxManager {
         for attempt in 1..=max_attempts {
             let result = self.track_transaction(tx_hash).await?;
 
-            match result.status {
-                TxStatus::NotFound => {
-                    println!(
-                        "Transaction not found or still processing: (Attempt {}/{})",
-                        attempt, max_attempts
-                    );
-                }
-                TxStatus::Pending => {
-                    println!(
-                        "Transaction is still pending: {:?} (Attempt {}/{})",
-                        tx_hash, attempt, max_attempts
-                    );
-                }
-                TxStatus::Success => {
-                    println!("Transaction successful!");
-                    if let Some(details) = &result.details {
-                        if let Some(from_details) = &details.from_token_details {
-                            if let (Some(symbol), Some(amount)) =
-                                (&from_details.symbol, &from_details.amount)
-                            {
-                                println!("From: {} - Amount: {}", symbol, amount);
-                            }
-                        }
-                        if let Some(to_details) = &details.to_token_details {
-                            if let (Some(symbol), Some(amount)) =
-                                (&to_details.symbol, &to_details.amount)
-                            {
-                                println!("To: {} - Amount: {}", symbol, amount);
-                            }
-                        }
-                        if let Some(fee) = &details.tx_fee {
-                            println!("Transaction Fee: {}", fee);
-                        }
-                    }
-                    return Ok(result);
-                }
-                TxStatus::Failure => {
-                    if let Some(details) = &result.details {
-                        let error_msg = details
-                            .error_msg
-                            .clone()
-                            .unwrap_or_else(|| "Unknown reason".to_string());
-                        println!("Transaction failed: {}", error_msg);
-                    }
-                    return Ok(result);
-                }
-                TxStatus::Unknown(ref s) => {
-                    println!(
-                        "Unknown transaction status: {} (Attempt {}/{})",
-                        s, attempt, max_attempts
-                    );
-                    return Ok(result);
-                }
+            self.log_attempt(&result, attempt, max_attempts, tx_hash);
+
+            if result.is_final() {
+                self.log_final_result(&result);
+                return Ok(result);
             }
 
-            // Sleep before next poll
             sleep(poll_interval).await;
         }
 
         Err(eyre::eyre!(
-            "Polling timed out after {} attempts: Transaction not finalized",
+            "Transaction polling timed out after {} attempts",
             max_attempts
         ))
     }
@@ -192,27 +143,110 @@ impl TrackTxManager {
 
         let data: Option<TrackTxData> = self.client.get_optional("history", &params).await?;
 
-        match data {
-            Some(tx_data) => {
-                let status_str = tx_data
-                    .status
-                    .clone()
-                    .unwrap_or_else(|| "unknown".to_string());
-                let tx_status = match status_str.as_str() {
-                    "pending" => TxStatus::Pending,
-                    "success" => TxStatus::Success,
-                    "failure" => TxStatus::Failure,
-                    other => TxStatus::Unknown(other.to_string()),
-                };
-                Ok(TrackTxResult {
-                    status: tx_status,
-                    details: Some(tx_data),
-                })
+        Ok(match data {
+            Some(tx_data) => TrackTxResult::from_data(tx_data),
+            None => TrackTxResult::not_found(),
+        })
+    }
+
+    fn log_attempt(
+        &self,
+        result: &TrackTxResult,
+        attempt: usize,
+        max_attempts: usize,
+        tx_hash: TxHash,
+    ) {
+        match result.status {
+            TxStatus::NotFound => {
+                println!(
+                    "Transaction not found or still processing (Attempt {}/{})",
+                    attempt, max_attempts
+                );
             }
-            None => Ok(TrackTxResult {
-                status: TxStatus::NotFound,
-                details: None,
-            }),
+            TxStatus::Pending => {
+                println!(
+                    "Transaction pending: {:?} (Attempt {}/{})",
+                    tx_hash, attempt, max_attempts
+                );
+            }
+            TxStatus::Unknown(ref s) => {
+                println!(
+                    "Unknown status '{}' (Attempt {}/{})",
+                    s, attempt, max_attempts
+                );
+            }
+            _ => {} // Success/Failure are final states, handled elsewhere
         }
+    }
+
+    fn log_final_result(&self, result: &TrackTxResult) {
+        match result.status {
+            TxStatus::Success => {
+                println!("Transaction successful!");
+                if let Some(details) = &result.details {
+                    self.log_transaction_details(details);
+                }
+            }
+            TxStatus::Failure => {
+                let binding = "Unknown reason".to_string();
+                let error_msg = result
+                    .details
+                    .as_ref()
+                    .and_then(|d| d.error_msg.as_ref())
+                    .unwrap_or(&binding);
+                println!("Transaction failed: {}", error_msg);
+            }
+            _ => {}
+        }
+    }
+
+    fn log_transaction_details(&self, details: &TrackTxData) {
+        if let Some(from_details) = &details.from_token_details {
+            if let (Some(symbol), Some(amount)) = (&from_details.symbol, &from_details.amount) {
+                println!("From: {} - Amount: {}", symbol, amount);
+            }
+        }
+
+        if let Some(to_details) = &details.to_token_details {
+            if let (Some(symbol), Some(amount)) = (&to_details.symbol, &to_details.amount) {
+                println!("To: {} - Amount: {}", symbol, amount);
+            }
+        }
+
+        if let Some(fee) = &details.tx_fee {
+            println!("Transaction Fee: {}", fee);
+        }
+    }
+}
+
+impl TrackTxResult {
+    fn from_data(tx_data: TrackTxData) -> Self {
+      let binding = "unknown".to_string();
+      let status_str = tx_data.status.as_ref().unwrap_or(&binding);
+        let status = match status_str.as_str() {
+            "pending" => TxStatus::Pending,
+            "success" => TxStatus::Success,
+            "failure" => TxStatus::Failure,
+            other => TxStatus::Unknown(other.to_string()),
+        };
+
+        Self {
+            status,
+            details: Some(tx_data),
+        }
+    }
+
+    fn not_found() -> Self {
+        Self {
+            status: TxStatus::NotFound,
+            details: None,
+        }
+    }
+
+    fn is_final(&self) -> bool {
+        matches!(
+            self.status,
+            TxStatus::Success | TxStatus::Failure | TxStatus::Unknown(_)
+        )
     }
 }
