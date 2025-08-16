@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 #[derive(Serialize)]
 pub struct QuoteParams {
-    #[serde(rename = "chainId")]
-    chain_id: String,
+    #[serde(rename = "chainIndex")]
+    chain_index: String,
     #[serde(rename = "fromTokenAddress")]
     from_token: String,
     #[serde(rename = "toTokenAddress")]
@@ -23,7 +23,7 @@ pub struct QuoteParams {
 impl QueryStringBuilder for QuoteParams {
     fn build_query_string(&self) -> Result<String> {
         Ok(build_query_from_pairs(&[
-            ("chainId", &self.chain_id),
+            ("chainIndex", &self.chain_index),
             ("fromTokenAddress", &self.from_token),
             ("toTokenAddress", &self.to_token),
             ("amount", &self.amount),
@@ -153,7 +153,7 @@ impl QuoteManager {
         slippage: String,
     ) -> Result<QuoteData> {
         let params = QuoteParams {
-            chain_id: self.web3.chain_id(),
+            chain_index: self.web3.chain_id(),
             from_token: format!("{:?}", from_token),
             to_token: format!("{:?}", to_token),
             amount: amount.to_string(),
