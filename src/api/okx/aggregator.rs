@@ -87,7 +87,8 @@ impl Aggregator {
         let (tx_to_address, calldata) = self.parse_swap_tx_data(swap_data.tx)?;
 
         let (gas_limit, nonce, gas_price) = self
-            .get_tx_params(wallet, tx_to_address, calldata.clone())
+            .web3
+            .get_web3_params(wallet, tx_to_address, calldata.clone())
             .await?;
 
         let tx = self
@@ -109,23 +110,6 @@ impl Aggregator {
             .map_err(|e| eyre!("Failed to parse calldata: {}", e))?;
 
         Ok((tx_to_address, calldata))
-    }
-
-    async fn get_tx_params(
-        &self,
-        wallet_address: Address,
-        tx_to_address: Address,
-        calldata: Bytes,
-    ) -> Result<(u64, u64, u128)> {
-        let gas_limit = self
-            .web3
-            .estimate_gas(wallet_address, tx_to_address, calldata.clone())
-            .await?;
-
-        let nonce = self.web3.get_nonce(wallet_address).await?;
-        let gas_price = self.web3.gas_price().await?;
-
-        Ok((gas_limit, nonce, gas_price))
     }
 
     async fn send_transaction(

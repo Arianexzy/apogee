@@ -1,5 +1,7 @@
-use super::utils::{helpers, web3::Web3Utils};
-use crate::api::okx::config::OkxConfig;
+use super::{
+    client::{OkxClient, QueryStringBuilder, build_query_from_pairs},
+    utils::web3::Web3Utils,
+};
 use alloy::primitives::{Address, U256};
 use eyre::Result;
 use serde::{Deserialize, Serialize};
@@ -18,11 +20,16 @@ pub struct QuoteParams {
     slippage: String,
 }
 
-#[derive(Deserialize, Debug)]
-struct QuoteResponse<T> {
-    code: String,
-    msg: String,
-    data: Vec<T>,
+impl QueryStringBuilder for QuoteParams {
+    fn build_query_string(&self) -> Result<String> {
+        Ok(build_query_from_pairs(&[
+            ("chainId", &self.chain_id),
+            ("fromTokenAddress", &self.from_token),
+            ("toTokenAddress", &self.to_token),
+            ("amount", &self.amount),
+            ("slippage", &self.slippage),
+        ]))
+    }
 }
 
 /// Token information (matches 'fromToken' and 'toToken' in response).
@@ -126,16 +133,14 @@ pub struct QuoteData {
 }
 
 pub struct QuoteManager {
-    config: OkxConfig,
-    client: reqwest::Client,
+    client: OkxClient,
     web3: Arc<Web3Utils>,
 }
 
 impl QuoteManager {
     pub fn new(web3: Arc<Web3Utils>) -> Self {
         Self {
-            config: OkxConfig::new(),
-            client: reqwest::Client::new(),
+            client: OkxClient::new(),
             web3,
         }
     }
@@ -147,10 +152,6 @@ impl QuoteManager {
         amount: U256,
         slippage: String,
     ) -> Result<QuoteData> {
-        let path = "dex/aggregator/quote";
-        let request_path = format!("/api/v5/{}", path);
-        let url = format!("{}{}", self.config.okx_base_url(), path);
-
         let params = QuoteParams {
             chain_id: self.web3.chain_id(),
             from_token: format!("{:?}", from_token),
@@ -159,61 +160,6 @@ impl QuoteManager {
             slippage,
         };
 
-        let query_string = self.build_query_string(&params)?;
-
-        let headers = self
-            .config
-            .get_headers("GET", &request_path, Some(&query_string))?;
-
-        let response = self
-            .client
-            .get(&url)
-            .query(&params)
-            .headers(helpers::headers_to_reqwest(headers)?)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let response_text = response.text().await?;
-        if !status.is_success() {
-            return Err(eyre::eyre!("HTTP Error {}: {}", status, response_text));
-        }
-
-        let quote_response: QuoteResponse<QuoteData> = serde_json::from_str(&response_text)
-            .map_err(|e| {
-                eyre::eyre!(
-                    "Deserialization error: {}. Raw response: {}",
-                    e,
-                    response_text
-                )
-            })?;
-
-        if quote_response.code == "0" {
-            quote_response
-                .data
-                .into_iter()
-                .next()
-                .ok_or_else(|| eyre::eyre!("No quote data returned"))
-        } else {
-            Err(eyre::eyre!("API Error: {}", quote_response.msg))
-        }
-    }
-
-    fn build_query_string(&self, params: &QuoteParams) -> Result<String> {
-        let query_params = vec![
-            ("chainId", &params.chain_id),
-            ("fromTokenAddress", &params.from_token),
-            ("toTokenAddress", &params.to_token),
-            ("amount", &params.amount),
-            ("slippage", &params.slippage),
-        ];
-
-        let query = query_params
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, urlencoding::encode(v)))
-            .collect::<Vec<_>>()
-            .join("&");
-
-        Ok(query)
+        self.client.get("quote", &params).await
     }
 }

@@ -1,5 +1,7 @@
-use super::utils::{helpers, web3::Web3Utils};
-use crate::api::okx::config::OkxConfig;
+use super::{
+    client::{OkxClient, QueryStringBuilder, build_query_from_pairs},
+    utils::web3::Web3Utils,
+};
 use alloy::primitives::TxHash;
 use eyre::Result;
 use serde::{Deserialize, Serialize};
@@ -15,11 +17,13 @@ pub struct TrackTxParams {
     tx_hash: String,
 }
 
-#[derive(Deserialize, Debug)]
-struct TrackTxResponse {
-    code: String,
-    msg: String,
-    data: Option<TrackTxData>,
+impl QueryStringBuilder for TrackTxParams {
+    fn build_query_string(&self) -> Result<String> {
+        Ok(build_query_from_pairs(&[
+            ("chainIndex", &self.chain_index),
+            ("txHash", &self.tx_hash),
+        ]))
+    }
 }
 
 /// Nested token details (matches 'fromTokenDetails' and 'toTokenDetails').
@@ -94,16 +98,14 @@ pub struct TrackTxResult {
 }
 
 pub struct TrackTxManager {
-    config: OkxConfig,
-    client: reqwest::Client,
+    client: OkxClient,
     pub web3: Arc<Web3Utils>,
 }
 
 impl TrackTxManager {
     pub fn new(web3: Arc<Web3Utils>) -> Self {
         Self {
-            config: OkxConfig::new(),
-            client: reqwest::Client::new(),
+            client: OkxClient::new(),
             web3,
         }
     }
@@ -181,87 +183,36 @@ impl TrackTxManager {
             max_attempts
         ))
     }
-    
-    async fn track_transaction(&self, tx_hash: TxHash) -> Result<TrackTxResult> {
-        let path = "dex/aggregator/history";
-        let request_path = format!("/api/v5/{}", path);
-        let url = format!("{}{}", self.config.okx_base_url(), path);
 
+    async fn track_transaction(&self, tx_hash: TxHash) -> Result<TrackTxResult> {
         let params = TrackTxParams {
             chain_index: self.web3.chain_id(),
             tx_hash: format!("{:?}", tx_hash),
         };
 
-        let query_string = self.build_query_string(&params)?;
+        let data: Option<TrackTxData> = self.client.get_optional("history", &params).await?;
 
-        let headers = self
-            .config
-            .get_headers("GET", &request_path, Some(&query_string))?;
-
-        let response = self
-            .client
-            .get(&url)
-            .query(&params)
-            .headers(helpers::headers_to_reqwest(headers)?)
-            .send()
-            .await?;
-
-        let status = response.status();
-        let response_text = response.text().await?;
-        if !status.is_success() {
-            return Err(eyre::eyre!("HTTP Error {}: {}", status, response_text));
-        }
-
-        let track_response: TrackTxResponse =
-            serde_json::from_str(&response_text).map_err(|e| {
-                eyre::eyre!(
-                    "Deserialization error: {}. Raw response: {}",
-                    e,
-                    response_text
-                )
-            })?;
-
-        if track_response.code == "0" {
-            match track_response.data {
-                Some(tx_data) => {
-                    let status_str = tx_data
-                        .status
-                        .clone()
-                        .unwrap_or_else(|| "unknown".to_string());
-                    let tx_status = match status_str.as_str() {
-                        "pending" => TxStatus::Pending,
-                        "success" => TxStatus::Success,
-                        "failure" => TxStatus::Failure,
-                        other => TxStatus::Unknown(other.to_string()),
-                    };
-                    Ok(TrackTxResult {
-                        status: tx_status,
-                        details: Some(tx_data),
-                    })
-                }
-                None => Ok(TrackTxResult {
-                    status: TxStatus::NotFound,
-                    details: None,
-                }),
+        match data {
+            Some(tx_data) => {
+                let status_str = tx_data
+                    .status
+                    .clone()
+                    .unwrap_or_else(|| "unknown".to_string());
+                let tx_status = match status_str.as_str() {
+                    "pending" => TxStatus::Pending,
+                    "success" => TxStatus::Success,
+                    "failure" => TxStatus::Failure,
+                    other => TxStatus::Unknown(other.to_string()),
+                };
+                Ok(TrackTxResult {
+                    status: tx_status,
+                    details: Some(tx_data),
+                })
             }
-        } else {
-            Err(eyre::eyre!("API Error: {}", track_response.msg))
+            None => Ok(TrackTxResult {
+                status: TxStatus::NotFound,
+                details: None,
+            }),
         }
-    }
-
-
-    fn build_query_string(&self, params: &TrackTxParams) -> Result<String> {
-        let query_params = vec![
-            ("chainIndex", &params.chain_index),
-            ("txHash", &params.tx_hash),
-        ];
-
-        let query = query_params
-            .iter()
-            .map(|(k, v)| format!("{}={}", k, urlencoding::encode(v)))
-            .collect::<Vec<_>>()
-            .join("&");
-
-        Ok(query)
     }
 }

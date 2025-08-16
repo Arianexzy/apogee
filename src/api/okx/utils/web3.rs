@@ -45,8 +45,24 @@ impl Web3Utils {
     pub fn get_signer(&self) -> Signer {
         Signer::new()
     }
+    
+    pub async fn get_web3_params(
+        &self,
+        wallet_address: Address,
+        tx_to_address: Address,
+        calldata: Bytes,
+    ) -> Result<(u64, u64, u128)> {
+        let gas_limit = self
+            .estimate_gas(wallet_address, tx_to_address, calldata.clone())
+            .await?;
 
-    pub async fn estimate_gas(
+        let nonce = self.get_nonce(wallet_address).await?;
+        let gas_price = self.gas_price().await?;
+
+        Ok((gas_limit, nonce, gas_price))
+    }
+    
+    async fn estimate_gas(
         &self,
         wallet_address: Address,
         token_address: Address,
@@ -61,11 +77,11 @@ impl Web3Utils {
         Ok(gas)
     }
 
-    pub async fn get_nonce(&self, wallet_address: Address) -> Result<u64> {
+    async fn get_nonce(&self, wallet_address: Address) -> Result<u64> {
         Ok(self.provider.get_transaction_count(wallet_address).await?)
     }
 
-    pub async fn gas_price(&self) -> Result<u128> {
+    async fn gas_price(&self) -> Result<u128> {
         Ok(self.provider.get_gas_price().await?)
     }
 
@@ -84,6 +100,7 @@ impl Web3Utils {
         Ok(allowance)
     }
 
+
     pub fn create_signed_provider(&self, signer: Signer) -> Result<DynProvider<Ethereum>> {
       let inner = ProviderBuilder::new()
             .wallet(signer.signing_key)
@@ -94,14 +111,14 @@ impl Web3Utils {
 
     pub fn build_tx_request(
         &self,
-        tx_to_address: Address,
+        token_address: Address,
         calldata: Bytes,
         gas_limit: u64,
         nonce: u64,
         gas_price: u128,
     ) -> TransactionRequest {
         TransactionRequest::default()
-            .to(tx_to_address)
+            .to(token_address)
             .input(calldata.into())
             .value(U256::ZERO)
             .gas_limit(gas_limit)
