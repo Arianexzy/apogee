@@ -1,6 +1,6 @@
-use crate::api::okx::{config::OkxConfig, utils::helpers};
+use crate::api::okx::utils::{config::OkxConfig, helpers};
 use eyre::Result;
-use serde::{de::DeserializeOwned, Deserialize, Serialize};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 #[derive(Deserialize)]
 struct ApiResponse<T> {
@@ -28,9 +28,14 @@ impl OkxClient {
         P: Serialize + QueryStringBuilder,
     {
         let raw_response = self.send_request(endpoint, params).await?;
-        
-        let api_response: ApiResponse<T> = serde_json::from_str(&raw_response)
-            .map_err(|e| eyre::eyre!("Deserialization error: {}. Raw response: {}", e, raw_response))?;
+
+        let api_response: ApiResponse<T> = serde_json::from_str(&raw_response).map_err(|e| {
+            eyre::eyre!(
+                "Deserialization error: {}. Raw response: {}",
+                e,
+                raw_response
+            )
+        })?;
 
         if api_response.code == "0" {
             api_response
@@ -56,9 +61,15 @@ impl OkxClient {
         }
 
         let raw_response = self.send_request(endpoint, params).await?;
-        
-        let api_response: OptionalResponse<T> = serde_json::from_str(&raw_response)
-            .map_err(|e| eyre::eyre!("Deserialization error: {}. Raw response: {}", e, raw_response))?;
+
+        let api_response: OptionalResponse<T> =
+            serde_json::from_str(&raw_response).map_err(|e| {
+                eyre::eyre!(
+                    "Deserialization error: {}. Raw response: {}",
+                    e,
+                    raw_response
+                )
+            })?;
 
         if api_response.code == "0" {
             Ok(api_response.data)
@@ -74,10 +85,12 @@ impl OkxClient {
         let path = format!("dex/aggregator/{}", endpoint);
         let request_path = format!("/api/v5/{}", path);
         let url = format!("{}{}", self.config.okx_base_url(), path);
-        
+
         let query_string = params.build_query_string()?;
-        let headers = self.config.get_headers("GET", &request_path, Some(&query_string))?;
-        
+        let headers = self
+            .config
+            .get_headers("GET", &request_path, Some(&query_string))?;
+
         let response = self
             .client
             .get(&url)
@@ -88,7 +101,7 @@ impl OkxClient {
 
         let status = response.status();
         let response_text = response.text().await?;
-        
+
         if !status.is_success() {
             return Err(eyre::eyre!("HTTP Error {}: {}", status, response_text));
         }

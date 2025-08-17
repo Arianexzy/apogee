@@ -1,13 +1,18 @@
-use crate::config::{base_http_read_provider, base_http_write_provider, get_apogee_wallet_address};
-use crate::dex::base::addresses;
+use crate::api::okx::aggregator::Aggregator;
+use crate::config::{
+    base_chain_id, base_http_read_provider, base_http_rpc_url_to_str, base_http_write_provider,
+    get_apogee_wallet_address,
+};
+use crate::dex::base::addresses::{self, ETH_ADDRESS, USDC_ADDRESS};
 use crate::dex::base::uniswap_v3_dex::{
     INonfungiblePositionManager::{INonfungiblePositionManagerInstance, MintParams},
     TransferHelper::safeApproveCall,
 };
+use INonfungiblePositionManager::{Collect, DecreaseLiquidity};
 use alloy::primitives::{Address, Log, U256, Uint};
 use alloy::providers::Provider;
-use alloy::sol;
-use eyre::Result;
+use alloy::{sol, sol_types::SolEvent};
+use eyre::{Result, eyre};
 
 sol! {
   #[sol(rpc)]
@@ -45,6 +50,14 @@ sol! {
         address recipient;
         uint256 deadline;
     }
+
+    #[derive(Debug)]
+    event DecreaseLiquidity(
+       uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1);
+
+    #[derive(Debug)]
+    event Collect(
+      uint256 indexed tokenId, address recipient, uint256 amount0, uint256 amount1);
 
     function mint(MintParams calldata params)
         external
@@ -105,6 +118,12 @@ sol! {
     function burn(uint256 tokenId) external payable;
   }
 
+  #[sol(rpc)]
+  interface IERC20 {
+    function balanceOf(address account) external view returns (uint256);
+    function decimals() public view virtual  returns (uint8);
+  }
+
   library TransferHelper {
     function safeApprove(
         address token,
@@ -112,6 +131,24 @@ sol! {
         uint256 value
     ) internal;
   }
+}
+
+#[derive(Debug)]
+struct DecreaseLiquidityResult {
+    pub tx_hash: String,
+    pub amount0: U256,
+    pub amount1: U256,
+    pub gas_used: u64,
+    pub success: bool,
+}
+
+#[derive(Debug)]
+struct CollectFeesResult {
+    pub tx_hash: String,
+    pub token0_collected: U256,
+    pub token1_collected: U256,
+    pub gas_used: u64,
+    pub success: bool,
 }
 
 pub async fn check_pair_data() -> Result<()> {
@@ -165,10 +202,9 @@ async fn approve_transfer_to_nfpm(token: Address, value: Uint<256, 4>) {
 
 pub async fn rebalancer(token_id: U256) -> Result<()> {
     // Get position info from the NFT
-    // let provider = base_http_write_provider()?;
-    let provider = base_http_read_provider()?;
-    let nfpm =
-        INonfungiblePositionManager::new(addresses::NONFUNGIBLE_POSITION_MANAGER, &provider);
+    let provider = base_http_write_provider()?;
+    // let provider = base_http_read_provider()?;
+    let nfpm = INonfungiblePositionManager::new(addresses::NONFUNGIBLE_POSITION_MANAGER, &provider);
     let position = nfpm.positions(token_id).call().await?;
 
     // Get token addresses
@@ -183,6 +219,8 @@ pub async fn rebalancer(token_id: U256) -> Result<()> {
     let tokens_owed_0 = position.tokensOwed0;
     let tokens_owed_1 = position.tokensOwed1;
 
+    // TODO: Get decimals for the tokens and convert them to readable amounts
+
     println!("token0: {token0}");
     println!("token1: {token1}");
     println!("Lower tick: {tick_lower}");
@@ -190,7 +228,7 @@ pub async fn rebalancer(token_id: U256) -> Result<()> {
     println!("Tokens Owned 0: {tokens_owed_0}");
     println!("Tokens Owned 1: {tokens_owed_1}");
 
-    close_position(nfpm, token_id).await?;
+    // close_position(nfpm, token_id).await?;
 
     loop {
         // Loop and Check if the position is within range
@@ -210,18 +248,36 @@ async fn close_position(
     token_id: U256,
 ) -> Result<()> {
     let positions = nfpm.positions(token_id).call().await?;
-    let liquidity = positions.liquidity;
 
-    // Remove all liquidity
-    let amount0_min = U256::ZERO;
-    let amount1_min = U256::ZERO;
-    decrease_liquidity(&nfpm, token_id, liquidity, amount0_min, amount1_min).await?;
+    // TODO: Fix the below alert
+    // ALERT! This is dangerous at the moment bc the shitcoin may not always be token0
+    // The better strategy is to get both token addresses and check which is not USDC or WETH
+    let shitcoin = positions.token0;
 
-    collect_fees(&nfpm, token_id).await?;
-    
-    // TODO: Also need to sell the shitcoin so as to not bag hold it
-    
-    
+    let decrease_result =
+        decrease_liquidity(&nfpm, token_id, positions.liquidity, U256::ZERO, U256::ZERO).await?;
+    if !decrease_result.success {
+        return Err(eyre::eyre!(
+            "Failed to decrease liquidity: {}",
+            decrease_result.tx_hash
+        ));
+    }
+
+    let collect_result = collect_fees(&nfpm, token_id).await?;
+    if !collect_result.success {
+        return Err(eyre::eyre!(
+            "Failed to collect fees: {}",
+            collect_result.tx_hash
+        ));
+    }
+
+    burn_nft(&nfpm, token_id).await?;
+
+    let shitcoin_balance = get_shitcoin_balance(shitcoin).await?;
+    if shitcoin_balance > U256::ZERO {
+        execute_swap(shitcoin, shitcoin_balance).await?;
+    }
+
     Ok(())
 }
 
@@ -231,10 +287,16 @@ async fn decrease_liquidity(
     liquidity: u128,
     amount0_min: U256,
     amount1_min: U256,
-) -> Result<()> {
+) -> Result<DecreaseLiquidityResult> {
     if liquidity == 0 {
         println!("No liquidity to withdraw");
-        return Ok(());
+        return Ok(DecreaseLiquidityResult {
+            tx_hash: "".to_string(),
+            amount0: U256::ZERO,
+            amount1: U256::ZERO,
+            gas_used: 0,
+            success: true,
+        });
     }
 
     let deadline = U256::from(chrono::Utc::now().timestamp() + 60); // 1min deadline
@@ -247,22 +309,38 @@ async fn decrease_liquidity(
         deadline,
     };
 
-    let tx1 = nfpm
-        .decreaseLiquidity(decrease_params)
-        // .send()
-        .call()
-        .await?;
-    // .get_receipt()
-    // .await?;
+    let pending_tx = nfpm.decreaseLiquidity(decrease_params).send().await?;
+    let receipt = pending_tx.get_receipt().await?;
 
-    println!("Liquidity Removed: {:?}", tx1);
-    Ok(())
+    let success = receipt.status();
+    let tx_hash = format!("{:?}", receipt.transaction_hash);
+    let gas_used = receipt.gas_used;
+
+    let maybe_log = receipt.decoded_log::<DecreaseLiquidity>();
+    let Some(decrease_liquidity_log) = maybe_log else {
+        eyre::bail!("Decrease Liquidity log not emitted!")
+    };
+    let amount0 = decrease_liquidity_log.data.amount0;
+    let amount1 = decrease_liquidity_log.data.amount1;
+
+    println!(
+        "Decrease liquidity - TX: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
+        tx_hash, amount0, amount1, gas_used, success
+    );
+
+    Ok(DecreaseLiquidityResult {
+        tx_hash,
+        amount0,
+        amount1,
+        gas_used,
+        success: true,
+    })
 }
 
 async fn collect_fees(
     nfpm: &INonfungiblePositionManagerInstance<&impl Provider>,
     token_id: U256,
-) -> Result<()> {
+) -> Result<CollectFeesResult> {
     let collect_params = INonfungiblePositionManager::CollectParams {
         tokenId: token_id,
         recipient: get_apogee_wallet_address(),
@@ -270,14 +348,82 @@ async fn collect_fees(
         amount1Max: u128::MAX.into(),
     };
 
-    let tx2 = nfpm
-        .collect(collect_params)
-        // .send()
-        .call()
-        .await?;
-    // .get_receipt()
-    // .await?;
+    let pending_tx = nfpm.collect(collect_params).send().await?;
+    let receipt = pending_tx.get_receipt().await?;
 
-    println!("Collected Fees + withdrawn liquidity: {:?}", tx2);
+    let success = receipt.status();
+    let tx_hash = format!("{:?}", receipt.transaction_hash);
+    let gas_used = receipt.gas_used;
+
+    let maybe_log = receipt.decoded_log::<Collect>();
+    let Some(collect_log) = maybe_log else {
+        eyre::bail!("Collect Fees log not emitted!")
+    };
+    let token0_collected = collect_log.data.amount0;
+    let token1_collected = collect_log.data.amount1;
+
+    println!(
+        "Collect fees - TX: {}, Token0: {}, Token1: {}, Gas: {}, Success: {}",
+        tx_hash, token0_collected, token1_collected, gas_used, success
+    );
+
+    Ok(CollectFeesResult {
+        tx_hash,
+        token0_collected,
+        token1_collected,
+        gas_used,
+        success,
+    })
+}
+
+async fn burn_nft(
+    nfpm: &INonfungiblePositionManagerInstance<&impl Provider>,
+    token_id: U256,
+) -> Result<bool> {
+    let pending_tx = nfpm.burn(token_id).send().await?;
+    let receipt = pending_tx.get_receipt().await?;
+    let success = receipt.status();
+
+    match success {
+        true => {
+            println!(
+                "NFT Position {} burned successfully. TX: {}",
+                token_id, receipt.transaction_hash
+            );
+            Ok(success)
+        }
+        false => {
+            println!(
+                "Failed to burn NFT Position {}. TX: {}",
+                token_id, receipt.transaction_hash
+            );
+            Ok(success)
+        }
+    }
+}
+
+async fn get_shitcoin_balance(shitcoin: Address) -> Result<U256> {
+    let provider = base_http_read_provider()?;
+    let shitcoin_contract = IERC20::new(shitcoin, provider);
+    Ok(shitcoin_contract
+        .balanceOf(get_apogee_wallet_address())
+        .call()
+        .await?)
+}
+
+async fn execute_swap(from_token: Address, amount: U256) -> Result<()> {
+    let rpc_url = base_http_rpc_url_to_str();
+    let chain_id = base_chain_id();
+    let okx_aggregator = Aggregator::new(rpc_url, chain_id)?;
+
+    // Swap Parameters
+    let native_token_address = ETH_ADDRESS;
+    let to_token = USDC_ADDRESS;
+    let slippage = "0.005".to_string();
+
+    okx_aggregator
+        .execute_swap(native_token_address, from_token, to_token, amount, slippage)
+        .await?;
+
     Ok(())
 }

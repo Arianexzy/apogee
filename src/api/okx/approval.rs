@@ -14,8 +14,6 @@ use tokio::time::sleep;
 struct ApproveParams {
     #[serde(rename = "chainIndex")]
     chain_index: String,
-    // #[serde(rename = "chainId")]
-    // chain_id: String,
     #[serde(rename = "tokenContractAddress")]
     token_contract_address: String,
     #[serde(rename = "approveAmount")]
@@ -26,7 +24,6 @@ impl QueryStringBuilder for ApproveParams {
     fn build_query_string(&self) -> Result<String> {
         Ok(build_query_from_pairs(&[
             ("chainIndex", &self.chain_index),
-            // ("chainId", &self.chain_id),
             ("tokenContractAddress", &self.token_contract_address),
             ("approveAmount", &self.approve_amount),
         ]))
@@ -97,14 +94,16 @@ impl ApprovalManager {
         // Send tx and wait for receipt
         let pending_tx = signed_provider.send_transaction(tx).await?;
         let receipt = pending_tx.get_receipt().await?;
-
+        
+        let interval_in_secs = 2;
+        let max_attempts = 10;
         self.poll_allowance_until_updated(
             token_address,
             wallet,
             spender,
             amount,
-            Duration::from_secs(2),
-            10,
+            Duration::from_secs(interval_in_secs),
+            max_attempts,
         )
         .await?;
 
@@ -119,7 +118,6 @@ impl ApprovalManager {
         let chain_id = self.web3.chain_id();
         let params = ApproveParams {
             chain_index: chain_id.clone(),
-            // chain_id,
             token_contract_address: format!("{:?}", token_address),
             approve_amount: amount.to_string(),
         };

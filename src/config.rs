@@ -56,7 +56,7 @@ pub fn base_http_rpc_url() -> Url {
         .expect("Invalid BASE_HTTP_RPC_URL")
 }
 
-pub fn base_http_rpc_url_as_str() -> String {
+pub fn base_http_rpc_url_to_str() -> String {
     env::var("BASE_HTTP_RPC_URL").expect("BASE_HTTP_RPC_URL is not set")
 }
 

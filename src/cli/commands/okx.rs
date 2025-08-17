@@ -1,7 +1,7 @@
 /// THIS IS FOR TESTING ONLY!!! THESE COMMANDS SHOULD BE DELETED IN PRODUCTION
 use crate::{
     api::okx::aggregator::Aggregator,
-    config::{base_chain_id, base_http_rpc_url_as_str},
+    config::{base_chain_id, base_http_rpc_url_to_str},
     dex::base::addresses::{ETH_ADDRESS, USDC_ADDRESS, WETH_ADDRESS},
 };
 use alloy::primitives::U256;
@@ -32,7 +32,7 @@ pub struct OkxService {
 impl OkxService {
     pub fn new() -> Self {
         Self {
-            aggregator: Aggregator::new(base_http_rpc_url_as_str(), base_chain_id()).unwrap(),
+            aggregator: Aggregator::new(base_http_rpc_url_to_str(), base_chain_id()).unwrap(),
         }
     }
 
