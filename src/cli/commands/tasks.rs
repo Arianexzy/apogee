@@ -1,7 +1,7 @@
-use crate::config::base_http_read_provider;
-use crate::dex::base;
+use crate::config::chains::base::BaseNetwork;
 use clap::Subcommand;
 use eyre::Result;
+use crate::dex::base::uniswap_v3_dex::UniV3Manager;
 
 #[derive(Subcommand)]
 pub enum TaskCommands {
@@ -22,22 +22,26 @@ impl TaskCommands {
     }
 }
 
-pub struct TaskService {}
+pub struct TaskService {
+  uni_v3: UniV3Manager,
+}
 
 impl TaskService {
     pub fn new() -> Self {
-        Self {}
+        Self {
+          uni_v3: UniV3Manager::new(),
+        }
     }
 
     pub async fn test_connections(&self) -> Result<()> {
-        let _base = base_http_read_provider();
+        let _base = BaseNetwork::from_env().http_rpc_url;
         println!("Connected to Base via HTTP!");
 
         Ok(())
     }
 
     pub async fn check_pairs(&self) -> Result<()> {
-        base::uniswap_v3_dex::check_pair_data().await?;
+        self.uni_v3.check_pair_data().await?;
         Ok(())
     }
 }

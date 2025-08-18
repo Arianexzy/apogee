@@ -84,7 +84,7 @@ impl OkxClient {
     {
         let path = format!("dex/aggregator/{}", endpoint);
         let request_path = format!("/api/v5/{}", path);
-        let url = format!("{}{}", self.config.okx_base_url(), path);
+        let url = format!("{}{}", self.config.base_url, path);
 
         let query_string = params.build_query_string()?;
         let headers = self

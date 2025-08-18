@@ -66,8 +66,10 @@ impl ApprovalManager {
 
         let spender: Address = approve_data.dex_contract_address.parse()?;
         let calldata: Bytes = approve_data.data.parse()?;
-        let signer = self.web3.get_signer();
-        let wallet = signer.wallet_address;
+        
+        // TODO: I have to clone signer a lot. Figure out a way around that
+        let signer = self.web3.app.signing_key.clone();
+        let wallet = self.web3.app.wallet_address;
 
         // Check current allowance
         let current_allowance = self

@@ -1,4 +1,4 @@
-use crate::utils::signer::Signer;
+use crate::config::app::{AppConfig, Signer};
 use alloy::rpc::types::TransactionRequest;
 use alloy::sol;
 use alloy::{
@@ -16,6 +16,7 @@ sol! {
 }
 
 pub struct Web3Utils {
+    pub app: AppConfig,
     provider: DynProvider<Ethereum>,
     rpc_url: String,
     chain_id: String,
@@ -28,6 +29,7 @@ impl Web3Utils {
         let dyn_provider = DynProvider::new(provider);
 
         Ok(Self {
+            app: AppConfig::new(),
             provider: dyn_provider,
             rpc_url,
             chain_id,
@@ -38,10 +40,6 @@ impl Web3Utils {
         self.chain_id.clone()
     }
 
-    pub fn get_signer(&self) -> Signer {
-        Signer::new()
-    }
-    
     pub async fn get_web3_params(
         &self,
         wallet_address: Address,
@@ -57,7 +55,7 @@ impl Web3Utils {
 
         Ok((gas_limit, nonce, gas_price))
     }
-    
+
     async fn estimate_gas(
         &self,
         wallet_address: Address,
@@ -96,13 +94,12 @@ impl Web3Utils {
         Ok(allowance)
     }
 
-
     pub fn create_signed_provider(&self, signer: Signer) -> Result<DynProvider<Ethereum>> {
-      let inner = ProviderBuilder::new()
-            .wallet(signer.signing_key)
+        let inner = ProviderBuilder::new()
+            .wallet(signer)
             .connect_http(self.rpc_url.parse()?);
-      
-      Ok(DynProvider::new(inner))
+
+        Ok(DynProvider::new(inner))
     }
 
     pub fn build_tx_request(

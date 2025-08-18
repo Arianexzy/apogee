@@ -33,10 +33,13 @@ pub enum Commands {
 
     #[command(subcommand)]
     Okx(OkxCommands),
+
+    // #[command(subcommand)]
+    // Test(TestCommands),
 }
 
 pub async fn run() -> Result<()> {
-    let cli = Cli::parse();
+  let cli = Cli::parse();
 
     if cli.verbose {
         env_logger::Builder::from_default_env()

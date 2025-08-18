@@ -56,7 +56,7 @@ pub fn base_http_rpc_url() -> Url {
         .expect("Invalid BASE_HTTP_RPC_URL")
 }
 
-pub fn base_http_rpc_url_to_str() -> String {
+pub fn base_http_rpc_url_string() -> String {
     env::var("BASE_HTTP_RPC_URL").expect("BASE_HTTP_RPC_URL is not set")
 }
 
@@ -67,23 +67,18 @@ pub fn base_wcc_rpc_url() -> Url {
         .expect("Invalid BASE_WCC_RPC_URL")
 }
 
-// OKX Configuration
-pub fn okx_base_url() -> String {
-    env::var("OKX_BASE_URL").expect("OKX_BASE_URL is not set")
+// Anvil Config
+pub fn anvil_rpc_url() -> Url {
+    env::var("ANVIL_RPC_URL")
+        .expect("ANVIL_RPC_URL is not set")
+        .parse()
+        .expect("Invalid ANVIL_RPC_URL")
 }
 
-pub fn okx_api_key() -> String {
-    env::var("OKX_API_KEY").expect("OKX_API_KEY is not set")
+pub fn anvil_rpc_url_string() -> String {
+    env::var("ANVIL_RPC_URL").expect("ANVIL_RPC_URL is not set")
 }
 
-pub fn okx_secret_key() -> String {
-    env::var("OKX_SECRET_KEY").expect("OKX_SECRET_KEY is not set")
-}
-
-pub fn okx_api_passphrase() -> String {
-    env::var("OKX_API_PASSPHRASE").expect("OKX_API_PASSPHRASE is not set")
-}
-
-pub fn okx_project_id() -> String {
-    env::var("OKX_PROJECT_ID").expect("OKX_PROJECT_ID is not set")
+pub fn anvil_chain_id() -> String {
+  env::var("ANVIL_CHAIN_ID").expect("BASE_CHAIN_ID is not set")
 }

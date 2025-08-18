@@ -1,7 +1,5 @@
 use super::helpers;
-use crate::config::{
-    okx_api_key, okx_api_passphrase, okx_base_url, okx_project_id, okx_secret_key,
-};
+use crate::config::external_apis::Okx;
 use base64::{Engine as _, engine::general_purpose};
 use eyre::Result;
 use hmac::{Hmac, Mac};
@@ -9,6 +7,7 @@ use sha2::Sha256;
 use std::collections::HashMap;
 
 pub struct OkxConfig {
+    pub base_url: String,
     pub api_key: String,
     pub secret_key: String,
     pub api_passphrase: String,
@@ -17,16 +16,14 @@ pub struct OkxConfig {
 
 impl OkxConfig {
     pub fn new() -> Self {
+        let okx = Okx::from_env();
         Self {
-            api_key: okx_api_key(),
-            secret_key: okx_secret_key(),
-            api_passphrase: okx_api_passphrase(),
-            project_id: okx_project_id(),
+            base_url: okx.base_url,
+            api_key: okx.api_key,
+            secret_key: okx.secret_key,
+            api_passphrase: okx.api_passphrase,
+            project_id: okx.project_id,
         }
-    }
-
-    pub fn okx_base_url(&self) -> String {
-        okx_base_url()
     }
 
     pub fn get_headers(

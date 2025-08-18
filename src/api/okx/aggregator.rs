@@ -4,8 +4,8 @@ use crate::api::okx::{
     track_tx::TrackTxManager,
     utils::web3::Web3Utils,
 };
+use crate::config::app::Signer;
 use crate::utils::helpers::convert_string_address_to_alloy_address;
-use crate::utils::signer::Signer;
 use alloy::primitives::{Address, Bytes, TxHash, U256};
 use alloy::providers::Provider;
 use alloy::rpc::types::{TransactionReceipt, TransactionRequest};
@@ -48,14 +48,20 @@ impl Aggregator {
             self.approve_if_needed(from_token, amount).await?;
         }
 
-        let signer = self.web3.get_signer();
-        let wallet = signer.wallet_address;
-
         let swap_tx = self
-            .build_swap_transaction(from_token, to_token, amount, wallet, slippage)
+            .build_swap_transaction(
+                from_token,
+                to_token,
+                amount,
+                self.web3.app.wallet_address,
+                slippage,
+            )
             .await?;
 
-        let receipt = self.send_transaction(signer, swap_tx).await?;
+        let receipt = self
+            .send_transaction(self.web3.app.signing_key.clone(), swap_tx)
+            .await?;
+
         self.track_tx_until_confirmed(receipt.transaction_hash)
             .await?;
 

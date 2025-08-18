@@ -1,4 +1,4 @@
-use crate::dex::base;
+use crate::dex::base::uniswap_v3_dex::UniV3Manager;
 use alloy::primitives::U256;
 use clap::Subcommand;
 use eyre::Result;
@@ -25,11 +25,15 @@ impl LPCommands {
     }
 }
 
-pub struct LPService {}
+pub struct LPService {
+    uni_v3: UniV3Manager,
+}
 
 impl LPService {
     pub fn new() -> Self {
-        Self {}
+        Self {
+            uni_v3: UniV3Manager::new(),
+        }
     }
 
     pub async fn check_position(&self) -> Result<()> {
@@ -37,8 +41,7 @@ impl LPService {
     }
 
     pub async fn rebalancer(&self, token_id: U256) -> Result<()> {
-        base::uniswap_v3_dex::rebalancer(token_id).await?;
+        self.uni_v3.rebalancer(token_id).await?;
         Ok(())
     }
 }
-

@@ -1,4 +1,4 @@
-use crate::config;
+use crate::config::app::{self, AppConfig};
 use alloy::{hex, signers::local::LocalSigner};
 use clap::Subcommand;
 use eyre::{Context, Result};
@@ -32,17 +32,17 @@ pub enum KeystoreCommands {
 }
 
 impl KeystoreCommands {
-    pub async fn handle_keystore(cmd: KeystoreCommands) -> Result<()> {
+    pub async fn handle_keystore(self) -> Result<()> {
         let keystore_service = KeystoreService::new()?;
 
-        match cmd {
+        match self {
             KeystoreCommands::Create {
                 name,
                 private_key,
                 password,
             } => {
-                let key = get_private_key(private_key)?;
-                let pwd = get_password(password)?;
+                let key = Self::get_private_key(private_key)?;
+                let pwd = Self::get_password(password)?;
 
                 keystore_service.create(&name, &key, &pwd).await?;
                 println!("✅ Keystore '{}' created", name);
@@ -85,30 +85,30 @@ impl KeystoreCommands {
 
         Ok(())
     }
-}
 
-fn get_private_key(key: Option<String>) -> Result<String> {
-    match key {
-        Some(k) => Ok(k),
-        None => {
-            use rpassword::read_password;
-            print!("Private key (without 0x): ");
-            io::stdout().flush()?;
-            let input = read_password()?;
-            Ok(input.trim().to_string())
+    fn get_private_key(key: Option<String>) -> Result<String> {
+        match key {
+            Some(k) => Ok(k),
+            None => {
+                use rpassword::read_password;
+                print!("Private key (without 0x): ");
+                io::stdout().flush()?;
+                let input = read_password()?;
+                Ok(input.trim().to_string())
+            }
         }
     }
-}
 
-fn get_password(password: Option<String>) -> Result<String> {
-    match password {
-        Some(p) => Ok(p),
-        None => {
-            use rpassword::read_password;
-            print!("Password: ");
-            io::stdout().flush()?;
-            let input = read_password()?;
-            Ok(input.trim().to_string())
+    fn get_password(password: Option<String>) -> Result<String> {
+        match password {
+            Some(p) => Ok(p),
+            None => {
+                use rpassword::read_password;
+                print!("Password: ");
+                io::stdout().flush()?;
+                let input = read_password()?;
+                Ok(input.trim().to_string())
+            }
         }
     }
 }
@@ -220,7 +220,7 @@ impl KeystoreService {
     }
 
     pub fn load_signer_from_env(&self, name: &str) -> Result<LocalSigner<SigningKey>> {
-        let password = config::password();
+        let password = AppConfig::get_password();
         self.load_signer(name, &password)
     }
 
