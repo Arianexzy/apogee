@@ -132,6 +132,7 @@ sol! {
 }
 
 #[derive(Debug)]
+#[allow(dead_code)]
 struct DecreaseLiquidityResult {
     pub tx_hash: String,
     pub amount0: U256,
@@ -141,6 +142,7 @@ struct DecreaseLiquidityResult {
 }
 
 #[derive(Debug)]
+#[allow(dead_code)]
 struct CollectFeesResult {
     pub tx_hash: String,
     pub token0_collected: U256,
@@ -243,7 +245,7 @@ impl UniV3Manager {
         println!("Tokens Owned 0: {tokens_owed_0}");
         println!("Tokens Owned 1: {tokens_owed_1}");
 
-        // close_position(nfpm, token_id).await?;
+        self.close_position(nfpm, token_id).await?;
 
         loop {
             // Loop and Check if the position is within range

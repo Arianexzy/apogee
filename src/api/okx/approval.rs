@@ -68,7 +68,7 @@ impl ApprovalManager {
         let calldata: Bytes = approve_data.data.parse()?;
         
         // TODO: I have to clone signer a lot. Figure out a way around that
-        let signer = self.web3.app.signing_key.clone();
+        let signer = self.web3.app.signer.clone();
         let wallet = self.web3.app.wallet_address;
 
         // Check current allowance

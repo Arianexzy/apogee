@@ -4,7 +4,6 @@ mod api;
 mod cli;
 mod config;
 mod dex;
-mod protocol;
 mod utils;
 
 #[tokio::main]

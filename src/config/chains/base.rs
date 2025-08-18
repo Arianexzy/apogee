@@ -1,4 +1,4 @@
-use crate::cli::commands::keystore::KeystoreService;
+use crate::config::app::AppConfig;
 use alloy::{
     providers::{Provider, ProviderBuilder, WsConnect},
     transports::http::reqwest::Url,
@@ -40,10 +40,9 @@ impl BaseNetwork {
     }
 
     pub fn write_provider(&self) -> Result<impl Provider> {
-        let keystore = KeystoreService::new()?;
-        let signer = keystore.load_signer_from_env("apogee")?;
+        let app = AppConfig::new();
         let provider = ProviderBuilder::new()
-            .wallet(signer)
+            .wallet(app.signer)
             .connect_http(self.http_rpc_url.clone());
         Ok(provider)
     }
@@ -51,11 +50,5 @@ impl BaseNetwork {
     pub async fn ws_provider(&self) -> Result<impl Provider, TransportError> {
         let ws = WsConnect::new(self.wss_rpc_url.clone());
         Ok(ProviderBuilder::new().connect_ws(ws).await?)
-    }
-
-    pub fn chain_id_u64(&self) -> Result<u64> {
-        self.chain_id
-            .parse()
-            .map_err(|_| eyre::eyre!("Invalid chain ID: {}", self.chain_id))
     }
 }

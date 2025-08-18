@@ -59,7 +59,7 @@ impl Aggregator {
             .await?;
 
         let receipt = self
-            .send_transaction(self.web3.app.signing_key.clone(), swap_tx)
+            .send_transaction(self.web3.app.signer.clone(), swap_tx)
             .await?;
 
         self.track_tx_until_confirmed(receipt.transaction_hash)

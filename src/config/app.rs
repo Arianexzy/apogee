@@ -9,11 +9,12 @@ pub type Signer = LocalSigner<SigningKey>;
 #[derive(Debug, Clone)]
 pub struct AppConfig {
     pub wallet_address: Address,
-    pub signing_key: Signer,
+    pub signer: Signer,
 }
 
 impl AppConfig {
     pub fn new() -> Self {
+        // TODO: I don't enjoy this unwrap() here...
         let keystore_service = KeystoreService::new().unwrap();
         let keystore_name = "apogee";
 
@@ -22,7 +23,7 @@ impl AppConfig {
 
         Self {
             wallet_address: convert_string_address_to_alloy_address(wallet_address),
-            signing_key: keystore_service
+            signer: keystore_service
                 .load_signer_from_env(keystore_name)
                 .unwrap(),
         }
@@ -30,9 +31,5 @@ impl AppConfig {
 
     pub fn get_password() -> String {
         env::var("BANANA").expect("BANANA not set in .env")
-    }
-
-    pub fn wallet_address_string(&self) -> String {
-        format!("{:?}", self.wallet_address)
     }
 }
