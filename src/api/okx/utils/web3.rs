@@ -15,14 +15,14 @@ sol! {
   }
 }
 
-pub struct Web3Utils {
+pub struct Web3 {
     pub app: AppConfig,
     provider: DynProvider<Ethereum>,
     rpc_url: String,
     chain_id: String,
 }
 
-impl Web3Utils {
+impl Web3 {
     pub fn new(rpc_url: String, chain_id: String) -> Result<Self> {
         let url = rpc_url.parse()?;
         let provider = ProviderBuilder::new().connect_http(url);

@@ -1,6 +1,6 @@
 use super::{
     client::{OkxClient, QueryStringBuilder, build_query_from_pairs},
-    utils::web3::Web3Utils,
+    utils::web3::Web3,
 };
 use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::providers::Provider;
@@ -44,11 +44,11 @@ pub struct ApproveTransactionData {
 
 pub struct ApprovalManager {
     client: OkxClient,
-    web3: Arc<Web3Utils>,
+    web3: Arc<Web3>,
 }
 
 impl ApprovalManager {
-    pub fn new(web3: Arc<Web3Utils>) -> Self {
+    pub fn new(web3: Arc<Web3>) -> Self {
         Self {
             client: OkxClient::new(),
             web3,

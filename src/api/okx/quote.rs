@@ -1,6 +1,6 @@
 use super::{
     client::{OkxClient, QueryStringBuilder, build_query_from_pairs},
-    utils::web3::Web3Utils,
+    utils::web3::Web3,
 };
 use alloy::primitives::{Address, U256};
 use eyre::Result;
@@ -135,12 +135,12 @@ pub struct QuoteData {
 #[allow(dead_code)]
 pub struct QuoteManager {
     client: OkxClient,
-    web3: Arc<Web3Utils>,
+    web3: Arc<Web3>,
 }
 
 #[allow(dead_code)]
 impl QuoteManager {
-    pub fn new(web3: Arc<Web3Utils>) -> Self {
+    pub fn new(web3: Arc<Web3>) -> Self {
         Self {
             client: OkxClient::new(),
             web3,

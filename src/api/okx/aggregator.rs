@@ -2,7 +2,7 @@ use crate::api::okx::{
     approval::ApprovalManager,
     swap::{SwapManager, SwapTxData},
     track_tx::TrackTxManager,
-    utils::web3::Web3Utils,
+    utils::web3::Web3,
 };
 use crate::config::app::Signer;
 use crate::utils::helpers::convert_string_address_to_alloy_address;
@@ -18,12 +18,12 @@ pub struct Aggregator {
     approval: ApprovalManager,
     swap: SwapManager,
     tracker: TrackTxManager,
-    web3: Arc<Web3Utils>,
+    web3: Arc<Web3>,
 }
 
 impl Aggregator {
     pub fn new(rpc_url: String, chain_id: String) -> Result<Self> {
-        let web3 = Arc::new(Web3Utils::new(rpc_url, chain_id)?);
+        let web3 = Arc::new(Web3::new(rpc_url, chain_id)?);
 
         Ok(Self {
             approval: ApprovalManager::new(web3.clone()),

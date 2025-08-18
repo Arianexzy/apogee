@@ -1,6 +1,6 @@
 use super::{
     client::{OkxClient, QueryStringBuilder, build_query_from_pairs},
-    utils::web3::Web3Utils,
+    utils::web3::Web3,
 };
 use alloy::primitives::TxHash;
 use eyre::Result;
@@ -99,11 +99,11 @@ pub struct TrackTxResult {
 
 pub struct TrackTxManager {
     client: OkxClient,
-    pub web3: Arc<Web3Utils>,
+    pub web3: Arc<Web3>,
 }
 
 impl TrackTxManager {
-    pub fn new(web3: Arc<Web3Utils>) -> Self {
+    pub fn new(web3: Arc<Web3>) -> Self {
         Self {
             client: OkxClient::new(),
             web3,
