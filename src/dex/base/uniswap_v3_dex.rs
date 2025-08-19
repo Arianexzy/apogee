@@ -158,11 +158,11 @@ pub struct UniV3Manager {
 }
 
 impl UniV3Manager {
-    pub fn new() -> Self {
-        Self {
+    pub fn new() -> Result<Self> {
+        Ok(Self {
             network: BaseNetwork::from_env(),
-            app: AppConfig::new(),
-        }
+            app: AppConfig::new()?,
+        })
     }
 
     pub async fn check_pair_data(&self) -> Result<()> {
@@ -219,7 +219,7 @@ impl UniV3Manager {
     pub async fn rebalancer(&self, token_id: U256) -> Result<()> {
         // Get position info from the NFT
         let provider = self.network.http_provider()?;
-        // let provider = base_http_read_provider()?;
+        // let provider = self.network.write_provider()?;
         let nfpm =
             INonfungiblePositionManager::new(addresses::NONFUNGIBLE_POSITION_MANAGER, &provider);
         let position = nfpm.positions(token_id).call().await?;

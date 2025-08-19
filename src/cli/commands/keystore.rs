@@ -1,12 +1,13 @@
-use crate::config::app::{self, AppConfig};
-use alloy::{hex, signers::local::LocalSigner};
+use alloy::{hex, signers::local::PrivateKeySigner};
 use clap::Subcommand;
-use eyre::{Context, Result};
-use k256::ecdsa::SigningKey;
+use eyre::Result;
 use rand::thread_rng;
 use serde::{Deserialize, Serialize};
-use std::io::{self, Write};
-use std::{fs, path::PathBuf};
+use std::{
+    fs,
+    io::{self, Write},
+    path::PathBuf,
+};
 
 #[derive(Subcommand)]
 pub enum KeystoreCommands {
@@ -139,7 +140,7 @@ impl KeystoreService {
         let filename = format!("{}.json", name);
         let mut rng = thread_rng();
 
-        let (wallet, _) = LocalSigner::encrypt_keystore(
+        let (wallet, _) = PrivateKeySigner::encrypt_keystore(
             &self.dir,
             &mut rng,
             key_bytes,
@@ -149,7 +150,7 @@ impl KeystoreService {
 
         // Verify it works
         let path = self.dir.join(&filename);
-        let recovered = LocalSigner::decrypt_keystore(&path, password)?;
+        let recovered = PrivateKeySigner::decrypt_keystore(&path, password)?;
 
         if wallet.address() != recovered.address() {
             return Err(eyre::eyre!("Keystore verification failed"));
@@ -210,18 +211,6 @@ impl KeystoreService {
 
         fs::remove_file(path)?;
         Ok(())
-    }
-
-    pub fn load_signer(&self, name: &str, password: &str) -> Result<LocalSigner<SigningKey>> {
-        let path = self.keystore_path(name);
-        let signer =
-            LocalSigner::decrypt_keystore(path, password).wrap_err("Failed to decrypt keystore")?;
-        Ok(signer)
-    }
-
-    pub fn load_signer_from_env(&self, name: &str) -> Result<LocalSigner<SigningKey>> {
-        let password = AppConfig::get_password();
-        self.load_signer(name, &password)
     }
 
     fn keystore_path(&self, name: &str) -> PathBuf {

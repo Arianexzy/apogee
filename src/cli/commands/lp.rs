@@ -32,7 +32,7 @@ pub struct LPService {
 impl LPService {
     pub fn new() -> Self {
         Self {
-            uni_v3: UniV3Manager::new(),
+            uni_v3: UniV3Manager::new().unwrap(),
         }
     }
 

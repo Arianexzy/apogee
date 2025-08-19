@@ -29,7 +29,7 @@ pub struct TaskService {
 impl TaskService {
     pub fn new() -> Self {
         Self {
-          uni_v3: UniV3Manager::new(),
+          uni_v3: UniV3Manager::new().unwrap(),
         }
     }
 

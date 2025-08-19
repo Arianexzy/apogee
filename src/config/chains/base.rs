@@ -40,7 +40,7 @@ impl BaseNetwork {
     }
 
     pub fn write_provider(&self) -> Result<impl Provider> {
-        let app = AppConfig::new();
+        let app = AppConfig::new()?;
         let provider = ProviderBuilder::new()
             .wallet(app.signer)
             .connect_http(self.http_rpc_url.clone());

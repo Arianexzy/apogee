@@ -29,7 +29,7 @@ impl Web3 {
         let dyn_provider = DynProvider::new(provider);
 
         Ok(Self {
-            app: AppConfig::new(),
+            app: AppConfig::new()?,
             provider: dyn_provider,
             rpc_url,
             chain_id,

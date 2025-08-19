@@ -109,7 +109,7 @@ impl Aggregator {
 
         let tx_to_address = convert_string_address_to_alloy_address(
             tx_data.to.ok_or(eyre!("Missing tx `to` address"))?,
-        );
+        )?;
 
         // Convert tx `data` field from String to Bytes to be used as calldata
         let calldata = Bytes::from_str(&tx_data.data.ok_or(eyre!("Missing tx 'data' field"))?)

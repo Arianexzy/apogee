@@ -14,13 +14,12 @@ pub struct AnvilNetwork {
 
 impl AnvilNetwork {
     pub fn from_env() -> Result<Self> {
-        let chain_id =
-            env::var("ANVIL_CHAIN_ID").map_err(|_| eyre::eyre!("ANVIL_CHAIN_ID is not set"))?;
+        let chain_id = env::var("ANVIL_CHAIN_ID").expect("BASE_CHAIN_ID is not set");
 
         let rpc_url = env::var("ANVIL_RPC_URL")
-            .map_err(|_| eyre::eyre!("ANVIL_RPC_URL is not set"))?
+            .expect("ANVIL_RPC_URL is not set")
             .parse()
-            .map_err(|_| eyre::eyre!("Invalid ANVIL_RPC_URL"))?;
+            .expect("Invalid ANVIL_RPC_URL");
 
         let fork_url = env::var("ANVIL_FORK_URL")
             .ok()
