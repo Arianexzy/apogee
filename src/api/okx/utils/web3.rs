@@ -94,9 +94,9 @@ impl Web3 {
         Ok(allowance)
     }
 
-    pub fn create_signed_provider(&self, signer: Signer) -> Result<DynProvider<Ethereum>> {
+    pub fn create_signed_provider(&self, signer: &Signer) -> Result<DynProvider<Ethereum>> {
         let inner = ProviderBuilder::new()
-            .wallet(signer)
+            .wallet(signer.clone())
             .connect_http(self.rpc_url.parse()?);
 
         Ok(DynProvider::new(inner))

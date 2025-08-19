@@ -4,7 +4,7 @@ use super::{
 };
 use alloy::primitives::{Address, B256, Bytes, U256};
 use alloy::providers::Provider;
-use eyre::Result;
+use eyre::{eyre, Result};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
@@ -60,6 +60,9 @@ impl ApprovalManager {
         token_address: Address,
         amount: U256,
     ) -> Result<Option<B256>> {
+      
+        // TODO: This looks a bit bloated of a function.  Would like to refactor it down
+      
         let approve_data = self
             .get_approve_transaction(token_address, &amount.to_string())
             .await?;
@@ -67,9 +70,8 @@ impl ApprovalManager {
         let spender: Address = approve_data.dex_contract_address.parse()?;
         let calldata: Bytes = approve_data.data.parse()?;
         
-        // TODO: I have to clone signer a lot. Figure out a way around that
-        let signer = self.web3.app.signer.clone();
         let wallet = self.web3.app.wallet_address;
+        let signer = &self.web3.app.signer;
 
         // Check current allowance
         let current_allowance = self
@@ -153,7 +155,7 @@ impl ApprovalManager {
             sleep(poll_interval).await;
         }
 
-        Err(eyre::eyre!(
+        Err(eyre!(
             "Polling timed out after {} attempts: Allowance not updated",
             max_attempts
         ))

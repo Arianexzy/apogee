@@ -1,10 +1,11 @@
-use crate::config::app::AppConfig;
+use crate::config::{app::AppConfig, chains::base_network_provider};
 use alloy::{
     providers::{Provider, ProviderBuilder, WsConnect},
     transports::http::reqwest::Url,
 };
 use alloy_transport::TransportError;
 use eyre::Result;
+use op_alloy_network::{EthereumWallet, Optimism};
 use std::env;
 
 #[derive(Debug, Clone)]
@@ -35,20 +36,30 @@ impl BaseNetwork {
         }
     }
 
-    pub fn http_provider(&self) -> Result<impl Provider> {
-        Ok(ProviderBuilder::new().connect_http(self.http_rpc_url.clone()))
+    fn get_rpc_url(&self) -> Url {
+        self.http_rpc_url.clone()
     }
 
-    pub fn write_provider(&self) -> Result<impl Provider> {
+    pub async fn http_provider(&self) -> Result<impl Provider<Optimism>> {
+        base_network_provider(self.get_rpc_url()).await
+    }
+
+    pub async fn write_provider(&self) -> Result<impl Provider<Optimism>> {
         let app = AppConfig::new()?;
-        let provider = ProviderBuilder::new()
-            .wallet(app.signer)
+        let signer = app.signer;
+        let wallet = EthereumWallet::from(signer);
+        
+        let provider = ProviderBuilder::new_with_network::<Optimism>()
+            .wallet(wallet)
             .connect_http(self.http_rpc_url.clone());
         Ok(provider)
     }
 
     pub async fn ws_provider(&self) -> Result<impl Provider, TransportError> {
         let ws = WsConnect::new(self.wss_rpc_url.clone());
-        Ok(ProviderBuilder::new().connect_ws(ws).await?)
+        Ok(ProviderBuilder::new()
+            // .network::<Optimism>()
+            .connect_ws(ws)
+            .await?)
     }
 }

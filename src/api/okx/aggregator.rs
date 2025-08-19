@@ -48,19 +48,14 @@ impl Aggregator {
             self.approve_if_needed(from_token, amount).await?;
         }
 
+        let wallet = self.web3.app.wallet_address;
+        let signer = &self.web3.app.signer;
+
         let swap_tx = self
-            .build_swap_transaction(
-                from_token,
-                to_token,
-                amount,
-                self.web3.app.wallet_address,
-                slippage,
-            )
+            .build_swap_transaction(from_token, to_token, amount, wallet, slippage)
             .await?;
 
-        let receipt = self
-            .send_transaction(self.web3.app.signer.clone(), swap_tx)
-            .await?;
+        let receipt = self.send_transaction(signer, swap_tx).await?;
 
         self.track_tx_until_confirmed(receipt.transaction_hash)
             .await?;
@@ -120,7 +115,7 @@ impl Aggregator {
 
     async fn send_transaction(
         &self,
-        signer: Signer,
+        signer: &Signer,
         tx: TransactionRequest,
     ) -> Result<TransactionReceipt> {
         println!("Sending transaction...");

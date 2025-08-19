@@ -2,15 +2,15 @@ use crate::api::okx::aggregator::Aggregator;
 use crate::config::app::AppConfig;
 use crate::config::chains::base::BaseNetwork;
 use crate::dex::base::addresses::{self, ETH_ADDRESS, USDC_ADDRESS};
-use crate::dex::base::uniswap_v3_dex::{
-    INonfungiblePositionManager::{INonfungiblePositionManagerInstance, MintParams},
-    TransferHelper::safeApproveCall,
+use crate::dex::base::uniswap_v3_dex::INonfungiblePositionManager::{
+    INonfungiblePositionManagerInstance, MintParams,
 };
 use INonfungiblePositionManager::{Collect, DecreaseLiquidity};
-use alloy::primitives::{Address, U256, Uint};
+use alloy::primitives::{Address, B256, U256};
 use alloy::providers::Provider;
 use alloy::sol;
 use eyre::{Result, bail, eyre};
+use op_alloy_network::Optimism;
 
 sol! {
   #[sol(rpc)]
@@ -120,16 +120,12 @@ sol! {
   interface IERC20 {
     function balanceOf(address account) external view returns (uint256);
     function decimals() public view virtual  returns (uint8);
-  }
-
-  library TransferHelper {
-    function safeApprove(
-        address token,
-        address to,
-        uint256 value
-    ) internal;
+    function approve(address spender, uint256 amount) external returns (bool);
   }
 }
+
+type NfpmInstance<P> =
+    INonfungiblePositionManager::INonfungiblePositionManagerInstance<P, Optimism>;
 
 #[derive(Debug)]
 #[allow(dead_code)]
@@ -166,7 +162,7 @@ impl UniV3Manager {
     }
 
     pub async fn check_pair_data(&self) -> Result<()> {
-        let provider = self.network.http_provider()?;
+        let provider = self.network.http_provider().await?;
 
         let pool_contract = IUniswapV3Pool::new(addresses::ZORA_USDC_PAIR_ADDRESS, provider);
 
@@ -183,15 +179,15 @@ impl UniV3Manager {
     }
 
     pub async fn open_liquidity_position(&self, params: MintParams) -> Result<()> {
-        let provider = self.network.http_provider()?;
-        let position_manager =
+        let provider = self.network.http_provider().await?;
+        let position_manager: NfpmInstance<_> =
             INonfungiblePositionManager::new(addresses::NONFUNGIBLE_POSITION_MANAGER, &provider);
 
         // Approve token transfer to position manager
-        self.approve_transfer_to_nfpm(params.token0, params.amount0Desired)
-            .await;
-        self.approve_transfer_to_nfpm(params.token1, params.amount1Desired)
-            .await;
+        self.approve_transfer_to_nfpm(&provider, params.token0, params.amount0Desired)
+            .await?;
+        self.approve_transfer_to_nfpm(&provider, params.token1, params.amount1Desired)
+            .await?;
 
         let tx = position_manager
             .mint(params)
@@ -207,20 +203,33 @@ impl UniV3Manager {
         Ok(())
     }
 
-    async fn approve_transfer_to_nfpm(&self, token: Address, value: Uint<256, 4>) {
-        // I actually don't know how this is gonna work without the provider signing off on it
-        TransferHelper::TransferHelperCalls::safeApprove(safeApproveCall {
-            token: token,
-            to: addresses::NONFUNGIBLE_POSITION_MANAGER,
-            value: value,
-        });
+    async fn approve_transfer_to_nfpm(
+        &self,
+        provider: &impl Provider<Optimism>,
+        token: Address,
+        value: U256,
+    ) -> Result<B256> {
+        let token_contract = IERC20::new(token, provider);
+
+        // Send approval transaction
+        let pending_tx = token_contract
+            .approve(addresses::NONFUNGIBLE_POSITION_MANAGER, value)
+            .send()
+            .await?;
+        let receipt = pending_tx.get_receipt().await?;
+
+        if !receipt.inner.inner.status() {
+            return Err(eyre!("Approval transaction failed"));
+        }
+
+        Ok(receipt.inner.transaction_hash)
     }
 
     pub async fn rebalancer(&self, token_id: U256) -> Result<()> {
         // Get position info from the NFT
-        let provider = self.network.http_provider()?;
-        // let provider = self.network.write_provider()?;
-        let nfpm =
+        // let provider = self.network.http_provider().await?;
+        let provider = self.network.write_provider().await?;
+        let nfpm: NfpmInstance<_> =
             INonfungiblePositionManager::new(addresses::NONFUNGIBLE_POSITION_MANAGER, &provider);
         let position = nfpm.positions(token_id).call().await?;
 
@@ -245,7 +254,7 @@ impl UniV3Manager {
         println!("Tokens Owned 0: {tokens_owed_0}");
         println!("Tokens Owned 1: {tokens_owed_1}");
 
-        self.close_position(nfpm, token_id).await?;
+        // self.close_position(&nfpm, token_id).await?;
 
         loop {
             // Loop and Check if the position is within range
@@ -262,7 +271,7 @@ impl UniV3Manager {
 
     async fn close_position(
         &self,
-        nfpm: INonfungiblePositionManagerInstance<&impl Provider>,
+        nfpm: &NfpmInstance<&impl Provider<Optimism>>,
         token_id: U256,
     ) -> Result<()> {
         let positions = nfpm.positions(token_id).call().await?;
@@ -299,7 +308,7 @@ impl UniV3Manager {
 
     async fn decrease_liquidity(
         &self,
-        nfpm: &INonfungiblePositionManagerInstance<&impl Provider>,
+        nfpm: &NfpmInstance<&impl Provider<Optimism>>,
         token_id: U256,
         liquidity: u128,
         amount0_min: U256,
@@ -329,11 +338,11 @@ impl UniV3Manager {
         let pending_tx = nfpm.decreaseLiquidity(decrease_params).send().await?;
         let receipt = pending_tx.get_receipt().await?;
 
-        let success = receipt.status();
-        let tx_hash = format!("{:?}", receipt.transaction_hash);
-        let gas_used = receipt.gas_used;
+        let success = receipt.inner.inner.status();
+        let tx_hash = format!("{:?}", receipt.inner.transaction_hash);
+        let gas_used = receipt.inner.gas_used;
 
-        let maybe_log = receipt.decoded_log::<DecreaseLiquidity>();
+        let maybe_log = receipt.inner.decoded_log::<DecreaseLiquidity>();
         let Some(decrease_liquidity_log) = maybe_log else {
             bail!("Decrease Liquidity log not emitted!")
         };
@@ -356,7 +365,7 @@ impl UniV3Manager {
 
     async fn collect_fees(
         &self,
-        nfpm: &INonfungiblePositionManagerInstance<&impl Provider>,
+        nfpm: &NfpmInstance<&impl Provider<Optimism>>,
         token_id: U256,
     ) -> Result<CollectFeesResult> {
         let collect_params = INonfungiblePositionManager::CollectParams {
@@ -369,11 +378,11 @@ impl UniV3Manager {
         let pending_tx = nfpm.collect(collect_params).send().await?;
         let receipt = pending_tx.get_receipt().await?;
 
-        let success = receipt.status();
-        let tx_hash = format!("{:?}", receipt.transaction_hash);
-        let gas_used = receipt.gas_used;
+        let success = receipt.inner.inner.status();
+        let tx_hash = format!("{:?}", receipt.inner.transaction_hash);
+        let gas_used = receipt.inner.gas_used;
 
-        let maybe_log = receipt.decoded_log::<Collect>();
+        let maybe_log = receipt.inner.decoded_log::<Collect>();
         let Some(collect_log) = maybe_log else {
             bail!("Collect Fees log not emitted!")
         };
@@ -396,25 +405,25 @@ impl UniV3Manager {
 
     async fn burn_nft(
         &self,
-        nfpm: &INonfungiblePositionManagerInstance<&impl Provider>,
+        nfpm: &NfpmInstance<&impl Provider<Optimism>>,
         token_id: U256,
     ) -> Result<bool> {
         let pending_tx = nfpm.burn(token_id).send().await?;
         let receipt = pending_tx.get_receipt().await?;
-        let success = receipt.status();
+        let success = receipt.inner.inner.status();
 
         match success {
             true => {
                 println!(
                     "NFT Position {} burned successfully. TX: {}",
-                    token_id, receipt.transaction_hash
+                    token_id, receipt.inner.transaction_hash
                 );
                 Ok(success)
             }
             false => {
                 println!(
                     "Failed to burn NFT Position {}. TX: {}",
-                    token_id, receipt.transaction_hash
+                    token_id, receipt.inner.transaction_hash
                 );
                 Ok(success)
             }
@@ -422,8 +431,9 @@ impl UniV3Manager {
     }
 
     async fn get_shitcoin_balance(&self, shitcoin: Address) -> Result<U256> {
-        let provider = self.network.http_provider()?;
-        let shitcoin_contract = IERC20::new(shitcoin, provider);
+        let provider = self.network.http_provider().await?;
+        let shitcoin_contract: IERC20::IERC20Instance<_, Optimism> =
+            IERC20::new(shitcoin, provider);
         Ok(shitcoin_contract
             .balanceOf(self.app.wallet_address)
             .call()
