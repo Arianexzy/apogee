@@ -21,7 +21,7 @@ pub async fn base_network_provider(url: Url) -> Result<impl Provider<Optimism>> 
 }
 
 async fn any_network_provider(url: Url) -> Result<impl Provider<AnyNetwork>> {
-  Ok(ProviderBuilder::new_with_network::<AnyNetwork>().connect_http(url))
+    Ok(ProviderBuilder::new_with_network::<AnyNetwork>().connect_http(url))
 }
 
 async fn op_stack_provider(url: Url) -> Result<impl Provider<Optimism>> {

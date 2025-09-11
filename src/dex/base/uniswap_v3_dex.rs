@@ -255,6 +255,7 @@ impl UniV3Manager {
         println!("Tokens Owned 1: {tokens_owed_1}");
 
         // self.close_position(&nfpm, token_id).await?;
+        self.burn_nft(&nfpm, token_id).await?;
 
         loop {
             // Loop and Check if the position is within range
@@ -296,12 +297,12 @@ impl UniV3Manager {
             return Err(eyre!("Failed to collect fees: {}", collect_result.tx_hash));
         }
 
-        self.burn_nft(&nfpm, token_id).await?;
-
         let shitcoin_balance = self.get_shitcoin_balance(shitcoin).await?;
         if shitcoin_balance > U256::ZERO {
             self.execute_swap(shitcoin, shitcoin_balance).await?;
         }
+
+        self.burn_nft(&nfpm, token_id).await?;
 
         Ok(())
     }
@@ -403,33 +404,6 @@ impl UniV3Manager {
         })
     }
 
-    async fn burn_nft(
-        &self,
-        nfpm: &NfpmInstance<&impl Provider<Optimism>>,
-        token_id: U256,
-    ) -> Result<bool> {
-        let pending_tx = nfpm.burn(token_id).send().await?;
-        let receipt = pending_tx.get_receipt().await?;
-        let success = receipt.inner.inner.status();
-
-        match success {
-            true => {
-                println!(
-                    "NFT Position {} burned successfully. TX: {}",
-                    token_id, receipt.inner.transaction_hash
-                );
-                Ok(success)
-            }
-            false => {
-                println!(
-                    "Failed to burn NFT Position {}. TX: {}",
-                    token_id, receipt.inner.transaction_hash
-                );
-                Ok(success)
-            }
-        }
-    }
-
     async fn get_shitcoin_balance(&self, shitcoin: Address) -> Result<U256> {
         let provider = self.network.http_provider().await?;
         let shitcoin_contract: IERC20::IERC20Instance<_, Optimism> =
@@ -455,5 +429,90 @@ impl UniV3Manager {
             .await?;
 
         Ok(())
+    }
+
+    async fn burn_nft(
+        &self,
+        nfpm: &NfpmInstance<&impl Provider<Optimism>>,
+        token_id: U256,
+    ) -> Result<bool> {
+        const MAX_RETRIES: u32 = 3;
+        const RETRY_DELAY_SECONDS: u64 = 2;
+
+        // Blockchain needs time to update balances, so we need to check it first
+        // as Uniswap burn function will revert if all three of these balances below are not zero
+        for attempt in 1..=MAX_RETRIES {
+            // Check position state before attempting burn
+            let position = nfpm.positions(token_id).call().await?;
+
+            if position.liquidity > 0 || position.tokensOwed0 > 0 || position.tokensOwed1 > 0 {
+                println!(
+                    "Attempt {}: Position not ready for burn - Liquidity: {}, TokensOwed0: {}, TokensOwed1: {}",
+                    attempt, position.liquidity, position.tokensOwed0, position.tokensOwed1
+                );
+
+                if attempt < MAX_RETRIES {
+                    println!("Waiting {} seconds before retry...", RETRY_DELAY_SECONDS);
+                    tokio::time::sleep(tokio::time::Duration::from_secs(RETRY_DELAY_SECONDS)).await;
+                    continue;
+                } else {
+                    return Err(eyre!(
+                        "Position still not cleared after {} attempts - Liquidity: {}, TokensOwed0: {}, TokensOwed1: {}",
+                        MAX_RETRIES,
+                        position.liquidity,
+                        position.tokensOwed0,
+                        position.tokensOwed1
+                    ));
+                }
+            }
+
+            // Attempt to burn
+            match nfpm.burn(token_id).send().await {
+                Ok(pending_tx) => {
+                    let receipt = pending_tx.get_receipt().await?;
+                    let success = receipt.inner.inner.status();
+
+                    match success {
+                        true => {
+                            println!(
+                                "NFT Position {} burned successfully on attempt {}. TX: {}",
+                                token_id, attempt, receipt.inner.transaction_hash
+                            );
+                            return Ok(true);
+                        }
+                        false => {
+                            println!(
+                                "Attempt {}: Failed to burn NFT Position {}. TX: {}",
+                                attempt, token_id, receipt.inner.transaction_hash
+                            );
+
+                            if attempt < MAX_RETRIES {
+                                println!("Waiting {} seconds before retry...", RETRY_DELAY_SECONDS);
+                                tokio::time::sleep(tokio::time::Duration::from_secs(
+                                    RETRY_DELAY_SECONDS,
+                                ))
+                                .await;
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    println!(
+                        "Attempt {}: Burn transaction failed with error: {}",
+                        attempt, e
+                    );
+
+                    if attempt < MAX_RETRIES {
+                        println!("Waiting {} seconds before retry...", RETRY_DELAY_SECONDS);
+                        tokio::time::sleep(tokio::time::Duration::from_secs(RETRY_DELAY_SECONDS))
+                            .await;
+                    } else {
+                        return Err(e.into());
+                    }
+                }
+            }
+        }
+
+        Err(eyre!("Failed to burn NFT after {} attempts", MAX_RETRIES))
     }
 }
