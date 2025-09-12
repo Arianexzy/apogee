@@ -1,5 +1,5 @@
 use crate::dex::base::uniswap_v3_dex::UniV3Manager;
-use alloy::primitives::U256;
+use alloy::primitives::{Address, U256};
 use clap::Subcommand;
 use eyre::Result;
 
@@ -9,6 +9,8 @@ pub enum LPCommands {
     Rebalancer {
         #[arg(long)]
         token_id: U256,
+        #[arg(long)]
+        pool_address: Address,
     },
 }
 
@@ -18,7 +20,10 @@ impl LPCommands {
 
         match cmd {
             LPCommands::CheckPosition => lp_service.check_position().await?,
-            LPCommands::Rebalancer { token_id } => lp_service.rebalancer(token_id).await?,
+            LPCommands::Rebalancer {
+                pool_address,
+                token_id,
+            } => lp_service.rebalancer(pool_address, token_id).await?,
         };
 
         Ok(())
@@ -40,8 +45,8 @@ impl LPService {
         Ok(())
     }
 
-    pub async fn rebalancer(&self, token_id: U256) -> Result<()> {
-        self.uni_v3.rebalancer(token_id).await?;
+    pub async fn rebalancer(&self, pool_address: Address, token_id: U256) -> Result<()> {
+        self.uni_v3.rebalancer(pool_address, token_id).await?;
         Ok(())
     }
 }

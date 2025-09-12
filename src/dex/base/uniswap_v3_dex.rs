@@ -1,3 +1,5 @@
+use std::thread::current;
+
 use crate::api::okx::aggregator::Aggregator;
 use crate::config::app::AppConfig;
 use crate::config::chains::base::BaseNetwork;
@@ -5,8 +7,9 @@ use crate::dex::base::addresses::{self, ETH_ADDRESS, USDC_ADDRESS};
 use crate::dex::base::uniswap_v3_dex::INonfungiblePositionManager::{
     INonfungiblePositionManagerInstance, MintParams,
 };
+use alloy::primitives::aliases::I24;
 use INonfungiblePositionManager::{Collect, DecreaseLiquidity};
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::{Address, Signed, B256, U256};
 use alloy::providers::Provider;
 use alloy::sol;
 use eyre::{Result, bail, eyre};
@@ -164,7 +167,7 @@ impl UniV3Manager {
     pub async fn check_pair_data(&self) -> Result<()> {
         let provider = self.network.http_provider().await?;
 
-        let pool_contract = IUniswapV3Pool::new(addresses::ZORA_USDC_PAIR_ADDRESS, provider);
+        let pool_contract = IUniswapV3Pool::new(addresses::ZORA_USDC_POOL_ADDRESS, provider);
 
         let slot0 = pool_contract.slot0().call().await?;
         let fee = pool_contract.fee().call().await?;
@@ -225,10 +228,12 @@ impl UniV3Manager {
         Ok(receipt.inner.transaction_hash)
     }
 
-    pub async fn rebalancer(&self, token_id: U256) -> Result<()> {
-        // Get position info from the NFT
+    pub async fn rebalancer(&self, pool_address: Address, token_id: U256) -> Result<()> {
         // let provider = self.network.http_provider().await?;
         let provider = self.network.write_provider().await?;
+
+        let pool_contract = IUniswapV3Pool::new(pool_address, &provider);
+
         let nfpm: NfpmInstance<_> =
             INonfungiblePositionManager::new(addresses::NONFUNGIBLE_POSITION_MANAGER, &provider);
         let position = nfpm.positions(token_id).call().await?;
@@ -239,11 +244,8 @@ impl UniV3Manager {
 
         // Get ticks from position
         let tick_lower = position.tickLower;
-        let tick_upper = position.tickUpper;
-
-        // Get fees owed for each token
-        let tokens_owed_0 = position.tokensOwed0;
-        let tokens_owed_1 = position.tokensOwed1;
+        let tick_upper: Signed<24, 1> = position.tickUpper;
+        let tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
 
         // TODO: Get decimals for the tokens and convert them to readable amounts
 
@@ -251,20 +253,29 @@ impl UniV3Manager {
         println!("token1: {token1}");
         println!("Lower tick: {tick_lower}");
         println!("Upper tick: {tick_upper}");
-        println!("Tokens Owned 0: {tokens_owed_0}");
-        println!("Tokens Owned 1: {tokens_owed_1}");
-
-        // self.close_position(&nfpm, token_id).await?;
-        self.burn_nft(&nfpm, token_id).await?;
+        println!("Mid tick: {tick_mid}");
+        
+        let mut stop_loss = tick_lower;
 
         loop {
-            // Loop and Check if the position is within range
-            // If position is active, run a loop that checks the latest tick.
+            let slot0 = pool_contract.slot0().call().await?;
+            let current_tick = slot0.tick;
+            println!("Current Tick: {}", current_tick);
+
             // If the latest tick is below range, close the position and sell the shitcoin
-            // if position is closed, do i need to "collect" the fees? Do i need to collect before closing the position?
-            // If position is closed, then all loops need to be broken and function needs to stop
-            // If the latest tick is above range, go back to checking if it is in range
-            break;
+            if current_tick <= stop_loss {
+                // self.close_position(&nfpm, token_id).await?;
+                break;
+            }
+
+            // If the latest tick is above range, move up the stop loss
+            if current_tick >= tick_upper {
+              stop_loss = tick_mid;
+              println!("Stop Loss updated to tick: {}", stop_loss);
+            }
+            
+            println!("Sleeping for 5 minutes...");
+            tokio::time::sleep(tokio::time::Duration::from_secs(300)).await;
         }
 
         Ok(())
@@ -303,6 +314,11 @@ impl UniV3Manager {
         }
 
         self.burn_nft(&nfpm, token_id).await?;
+
+        println!(
+            "Position for token ID {} has been successfully closed, liquidated, and burned.",
+            token_id
+        );
 
         Ok(())
     }
