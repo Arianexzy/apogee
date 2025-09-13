@@ -38,7 +38,7 @@ pub struct CollectFeesResult {
 #[derive(Clone)]
 pub struct PositionManager<P> {
     app: AppConfig,
-    nfpm: NfpmInstance<P>,
+    pub nfpm: NfpmInstance<P>,
     provider: Arc<P>,
 }
 
@@ -84,6 +84,23 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         Ok(())
     }
 
+    async fn approve_transfer_to_nfpm(&self, token: Address, value: U256) -> Result<B256> {
+        let token_contract = IERC20::new(token, &self.provider);
+
+        // Send approval transaction
+        let pending_tx = token_contract
+            .approve(addresses::NONFUNGIBLE_POSITION_MANAGER, value)
+            .send()
+            .await?;
+        let receipt = pending_tx.get_receipt().await?;
+
+        if !receipt.inner.inner.status() {
+            return Err(eyre!("Approval transaction failed"));
+        }
+
+        Ok(receipt.inner.transaction_hash)
+    }
+
     //** REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN.
     pub async fn close_position(&self, token_id: U256) -> Result<()> {
         let positions = self.nfpm.positions(token_id).call().await?;
@@ -104,12 +121,8 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         }
 
         let shitcoin = self.determine_shitcoin(positions.token0, positions.token1);
-        let shitcoin_balance = self.get_token_balance(shitcoin).await?;
-
         println!("Trading away shitcoin: {}", shitcoin);
-        if shitcoin_balance > U256::ZERO {
-            self.execute_swap(shitcoin, shitcoin_balance).await?;
-        }
+        self.execute_swap(shitcoin).await?;
 
         println!("Burning NFT...");
         self.burn_nft(token_id).await?;
@@ -121,24 +134,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         Ok(())
     }
 
-    async fn approve_transfer_to_nfpm(&self, token: Address, value: U256) -> Result<B256> {
-        let token_contract = IERC20::new(token, &self.provider);
-
-        // Send approval transaction
-        let pending_tx = token_contract
-            .approve(addresses::NONFUNGIBLE_POSITION_MANAGER, value)
-            .send()
-            .await?;
-        let receipt = pending_tx.get_receipt().await?;
-
-        if !receipt.inner.inner.status() {
-            return Err(eyre!("Approval transaction failed"));
-        }
-
-        Ok(receipt.inner.transaction_hash)
-    }
-
-    async fn decrease_liquidity(
+    pub async fn decrease_liquidity(
         &self,
         token_id: U256,
         liquidity: u128,
@@ -229,17 +225,14 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         })
     }
 
-    async fn get_token_balance(&self, token: Address) -> Result<U256> {
-        let token_contract: IERC20::IERC20Instance<_, Optimism> =
-            IERC20::new(token, &self.provider);
-        Ok(token_contract
-            .balanceOf(self.app.wallet_address)
-            .call()
-            .await?)
-    }
-
     //** REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN.
-    pub async fn execute_swap(&self, from_token: Address, amount: U256) -> Result<()> {
+    pub async fn execute_swap(&self, from_token: Address) -> Result<()> {
+        let token_balance = self.get_token_balance(from_token).await?;
+        if token_balance == U256::ZERO {
+            println!("Token balance is zero. No swap needed.");
+            return Ok(());
+        }
+
         let network = BaseNetwork::from_env();
         let okx_aggregator = Aggregator::new(
             network.http_rpc_url.to_string(),
@@ -251,10 +244,25 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         let slippage = "0.005".to_string();
 
         okx_aggregator
-            .execute_swap(native_token_address, from_token, to_token, amount, slippage)
+            .execute_swap(
+                native_token_address,
+                from_token,
+                to_token,
+                token_balance,
+                slippage,
+            )
             .await?;
 
         Ok(())
+    }
+
+    pub async fn get_token_balance(&self, token: Address) -> Result<U256> {
+        let token_contract: IERC20::IERC20Instance<_, Optimism> =
+            IERC20::new(token, &self.provider);
+        Ok(token_contract
+            .balanceOf(self.app.wallet_address)
+            .call()
+            .await?)
     }
 
     pub async fn burn_nft(&self, token_id: U256) -> Result<bool> {
@@ -346,52 +354,74 @@ impl<P: Provider<Optimism>> PositionManager<P> {
 
     pub fn determine_stop_loss_tick(
         &self,
-        token0: Address,
+        is_shitcoin_token0: bool,
         tick_lower: I24,
         tick_upper: I24,
     ) -> I24 {
-        if STABLE_COINS.contains(&token0) {
-            // Shitcoin is token1 -> stop loss is upper tick
+        if is_shitcoin_token0 {
+            tick_lower
+        } else {
+            tick_upper
+        }
+    }
+
+    pub fn determine_rebalance_tick(
+        &self,
+        is_shitcoin_token0: bool,
+        tick_lower: I24,
+        tick_upper: I24,
+    ) -> I24 {
+        if is_shitcoin_token0 {
             tick_upper
         } else {
-            // Shitcoin is token0 -> stop loss is lower tick
             tick_lower
         }
     }
 
     pub fn should_trigger_stop_loss(
         &self,
-        token0: Address,
+        is_shitcoin_token0: bool,
         current_tick: I24,
         stop_loss_tick: I24,
     ) -> bool {
-        if STABLE_COINS.contains(&token0) {
-            // Shitcoin is token1 -> trigger stop loss when:
-            current_tick >= stop_loss_tick
-        } else {
-            // Shitcoin is token0 -> trigger stop loss when:
+        if is_shitcoin_token0 {
             current_tick <= stop_loss_tick
+        } else {
+            current_tick >= stop_loss_tick
+        }
+    }
+
+    pub fn should_trigger_rebalance(
+        &self,
+        is_shitcoin_token0: bool,
+        current_tick: I24,
+        rebalance_tick: I24,
+    ) -> bool {
+        if is_shitcoin_token0 {
+            current_tick >= rebalance_tick
+        } else {
+            current_tick <= rebalance_tick
         }
     }
 
     pub fn update_trailing_stop_loss(
         &self,
-        token0: Address,
+        is_shitcoin_token0: bool,
         current_tick: I24,
         stop_loss: &mut I24,
         tick_lower: I24,
         tick_upper: I24,
         tick_mid: I24,
     ) {
-        if STABLE_COINS.contains(&token0) {
-            // Shitcoin is token1, move stop loss down
-            if current_tick <= tick_lower && tick_mid < *stop_loss {
+        if is_shitcoin_token0 {
+            // Move stop loss up
+            if current_tick >= tick_upper && tick_mid > *stop_loss {
                 *stop_loss = tick_mid;
                 println!("Updated stop loss to: {stop_loss}");
             }
         } else {
-            // Shitcoin is token0, move stop loss up
-            if current_tick >= tick_upper && tick_mid > *stop_loss {
+            // Move stop loss down
+            if current_tick <= tick_lower && tick_mid < *stop_loss {
                 *stop_loss = tick_mid;
                 println!("Updated stop loss to: {stop_loss}");
             }

@@ -15,6 +15,18 @@ pub enum LPCommands {
         #[arg(long)]
         pool_address: Address,
     },
+    ClosePosition {
+        #[arg(long)]
+        token_id: U256,
+    },
+    SwapToken {
+        #[arg(long)]
+        from_token: Address,
+    },
+    BurnNft {
+        #[arg(long)]
+        token_id: U256,
+    },
 }
 
 impl LPCommands {
@@ -25,10 +37,23 @@ impl LPCommands {
             LPCommands::CheckPool { pool_address } => {
                 controller.check_pool_data(pool_address).await?
             }
+
             LPCommands::Rebalancer {
                 pool_address,
                 token_id,
             } => controller.rebalancer(pool_address, token_id).await?,
+
+            LPCommands::ClosePosition { token_id } => {
+                controller.close_position(token_id).await?;
+            }
+
+            LPCommands::SwapToken { from_token } => {
+                controller.swap_token(from_token).await?;
+            }
+
+            LPCommands::BurnNft { token_id } => {
+                controller.burn_nft(token_id).await?;
+            }
         };
 
         Ok(())

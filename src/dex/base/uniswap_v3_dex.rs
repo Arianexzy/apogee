@@ -1,6 +1,8 @@
 use crate::config::app::AppConfig;
 use crate::config::chains::base::BaseNetwork;
 use crate::contracts::IUniswapV3Pool;
+use crate::contracts::INonfungiblePositionManager::MintParams;
+use crate::dex::base::addresses::{self, STABLE_COINS};
 use crate::dex::base::position_manager::PositionManager;
 use alloy::primitives::aliases::I24;
 use alloy::primitives::{Address, U256};
@@ -70,42 +72,124 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
 
     pub async fn rebalancer(&self, pool_address: Address, token_id: U256) -> Result<()> {
         let pool_contract = self.get_pool_contract(pool_address).await?;
+        let tick_spacing = pool_contract.tickSpacing().call().await?;
+        let fee = pool_contract.fee().call().await?;
 
-        let (token0, _, tick_lower, tick_upper) = self.pm().get_position(token_id).await?;
-        let tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
+        let positions = self.pm().nfpm.positions(token_id).call().await?;
+        let mut liquidity = positions.liquidity;
 
-        let mut stop_loss = self
-            .pm()
-            .determine_stop_loss_tick(token0, tick_lower, tick_upper);
+        let (token0, token1, mut tick_lower, mut tick_upper) =
+            self.pm().get_position(token_id).await?;
+
+        let mut avg_tick = (tick_lower + tick_upper) / I24::try_from(2)?;
+        let mut tick_mid = avg_tick - (avg_tick % tick_spacing);
+
+        let mut width = tick_upper - tick_lower;
+        let mut tick_width = width - (width % tick_spacing);
+
+        let is_shitcoin_token0 = !STABLE_COINS.contains(&token0);
+
+        let mut stop_loss =
+            self.pm()
+                .determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper);
         println!("Position setup - Stop loss at tick: {}", stop_loss);
 
+        let mut rebalance_tick =
+            self.pm()
+                .determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper);
+
+        let mut rebalanced = false;
+
         loop {
+            // Update all the variables if a rebalance occurred
+            if rebalanced {
+                (_, _, tick_lower, tick_upper) = self.pm().get_position(token_id).await?;
+
+                avg_tick = (tick_lower + tick_upper) / I24::try_from(2)?;
+                tick_mid = avg_tick - (avg_tick % tick_spacing);
+
+                width = tick_upper - tick_lower;
+                tick_width = width - (width % tick_spacing);
+
+                let positions = self.pm().nfpm.positions(token_id).call().await?;
+                liquidity = positions.liquidity;
+
+                rebalanced = false;
+            }
+
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
             println!("Current Tick: {}", current_tick);
 
             if self
                 .pm()
-                .should_trigger_stop_loss(token0, current_tick, stop_loss)
+                .should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss)
             {
                 println!("Stop loss triggered. Closing position...");
                 self.pm().close_position(token_id).await?;
                 break;
             }
 
-            self.pm().update_trailing_stop_loss(
-                token0,
-                current_tick,
-                &mut stop_loss,
-                tick_lower,
-                tick_upper,
-                tick_mid,
-            );
+            if self
+                .pm()
+                .should_trigger_rebalance(is_shitcoin_token0, current_tick, rebalance_tick)
+            {
+                println!("Rebalance triggered. Updating position...");
+                let decrease_liquidity_results = self
+                    .pm()
+                    .decrease_liquidity(token_id, liquidity, U256::ZERO, U256::ZERO)
+                    .await?;
+
+                if is_shitcoin_token0 {
+                    tick_lower = tick_mid;
+                    tick_upper = tick_lower + tick_width;
+                    
+                    // TODO: If shitcoin is token0, then amount1 should be all I need. But the problem is I think its already in wei or if it is USDC, the decimals will be different. Since shitcoin is token0, all the amount we need will be in amount1. Amount0 should be zero or close to it since at this point of the rebalancing we should be in all of token1. So if I knew for sure the returned amount1 amount was in wei and had 18 decimals like an erc20, I would have just tried to divide the amount1 by 2 and use that as the desired amounts for amount0_desired and amount1_desired...but I'm not sure.
+                    
+                    let amount_desired = decrease_liquidity_results.amount1 / U256::from(2);
+                    
+                    // Get the slippage and calculate the min acceptable amounts
+                    // Get the wallet address
+                    // Get the deadline
+                    
+                    // Build the mint params
+                    let mintParams = MintParams{};
+                    
+                    self.pm().open_position(mintParams);
+                    
+                    rebalanced = true;
+                } else {
+                    // TODO: Replace this with rebalancing with open_position logic
+                    self.pm().update_trailing_stop_loss(
+                        is_shitcoin_token0,
+                        current_tick,
+                        &mut stop_loss,
+                        tick_lower,
+                        tick_upper,
+                        tick_mid,
+                    );
+                }
+            }
 
             println!("Sleeping for 5 minutes...");
             tokio::time::sleep(tokio::time::Duration::from_secs(300)).await;
         }
 
+        Ok(())
+    }
+
+    pub async fn close_position(&self, token_id: U256) -> Result<()> {
+        self.pm().close_position(token_id).await?;
+        Ok(())
+    }
+
+    pub async fn swap_token(&self, from_token: Address) -> Result<()> {
+        self.pm().execute_swap(from_token).await?;
+        Ok(())
+    }
+
+    pub async fn burn_nft(&self, token_id: U256) -> Result<()> {
+        self.pm().burn_nft(token_id).await?;
         Ok(())
     }
 }
