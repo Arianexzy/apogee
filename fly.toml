@@ -1,0 +1,16 @@
+# fly.toml app configuration file generated for apogee on 2025-09-12T23:53:15+08:00
+#
+# See https://fly.io/docs/reference/configuration/ for information about how to use this file.
+#
+
+app = "apogee"
+primary_region = "sin"
+
+[build]
+  image = "registry.fly.io/apogee:deployment-latest"
+
+# [processes]
+#   app = "/usr/local/bin/apogee"
+
+[[vm]]
+  size = "shared-cpu-1x"
