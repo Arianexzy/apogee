@@ -44,7 +44,7 @@ impl BaseNetwork {
         base_network_provider(self.get_rpc_url()).await
     }
 
-    pub async fn write_provider(&self) -> Result<impl Provider<Optimism>> {
+    pub async fn write_provider(&self) -> Result<impl Provider<Optimism> + use<>> {
         let app = AppConfig::new()?;
         let signer = app.signer;
         let wallet = EthereumWallet::from(signer);

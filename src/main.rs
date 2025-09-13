@@ -3,6 +3,7 @@ use eyre::Result;
 mod api;
 mod cli;
 mod config;
+mod contracts;
 mod dex;
 mod utils;
 
