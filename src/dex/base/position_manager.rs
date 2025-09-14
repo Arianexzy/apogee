@@ -39,7 +39,7 @@ pub struct CollectFeesResult {
 pub struct PositionManager<P> {
     app: AppConfig,
     pub nfpm: NfpmInstance<P>,
-    provider: Arc<P>,
+    pub provider: Arc<P>,
 }
 
 impl<P: Provider<Optimism>> PositionManager<P> {
@@ -115,7 +115,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             ));
         }
 
-        let collect_result = self.collect_fees(token_id).await?;
+        let collect_result = self.collect(token_id).await?;
         if !collect_result.success {
             return Err(eyre!("Failed to collect fees: {}", collect_result.tx_hash));
         }
@@ -189,7 +189,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         })
     }
 
-    async fn collect_fees(&self, token_id: U256) -> Result<CollectFeesResult> {
+    pub async fn collect(&self, token_id: U256) -> Result<CollectFeesResult> {
         let collect_params = INonfungiblePositionManager::CollectParams {
             tokenId: token_id,
             recipient: self.app.wallet_address,

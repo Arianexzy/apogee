@@ -3,7 +3,7 @@ use alloy::{
     providers::{Provider, ProviderBuilder},
     transports::http::reqwest::Url,
 };
-use eyre::{Result, eyre};
+use eyre::Result;
 use op_alloy_network::Optimism;
 
 pub mod anvil;

@@ -1,9 +1,9 @@
 use crate::config::app::AppConfig;
 use crate::config::chains::base::BaseNetwork;
-use crate::contracts::IUniswapV3Pool;
-use crate::contracts::INonfungiblePositionManager::MintParams;
-use crate::dex::base::addresses::{self, STABLE_COINS};
+use crate::contracts::{IERC20, INonfungiblePositionManager::MintParams, IUniswapV3Pool};
+use crate::dex::base::addresses::STABLE_COINS;
 use crate::dex::base::position_manager::PositionManager;
+use crate::utils::helpers::deadline;
 use alloy::primitives::aliases::I24;
 use alloy::primitives::{Address, U256};
 use alloy::providers::Provider;
@@ -13,7 +13,7 @@ use std::sync::Arc;
 
 pub struct UniV3Controller<P> {
     network: BaseNetwork,
-    app: AppConfig,
+    pub app: AppConfig,
     position_manager: Option<PositionManager<P>>,
 }
 
@@ -47,7 +47,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             .expect("Position manager not initialized")
     }
 
-    async fn get_pool_contract(
+    pub async fn get_pool_contract(
         &self,
         pool_address: Address,
     ) -> Result<IUniswapV3Pool::IUniswapV3PoolInstance<impl Provider<Optimism>, Optimism>> {
@@ -61,12 +61,33 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let slot0 = pool_contract.slot0().call().await?;
         let fee = pool_contract.fee().call().await?;
         let liquidity = pool_contract.liquidity().call().await?;
+        let tick_spacing = pool_contract.tickSpacing().call().await?;
 
         println!("Current tick: {}", slot0.tick);
         println!("Current sqrtPriceX96: {}", slot0.sqrtPriceX96);
         println!("Current Fee Tier: {}", fee);
         println!("Current Liquidity: {}", liquidity);
+        println!("Current Tick Spacing: {}", tick_spacing);
 
+        Ok(())
+    }
+
+    pub async fn open_position(&self, params: MintParams) -> Result<()> {
+        self.pm().open_position(params).await?;
+        Ok(())
+    }
+    pub async fn close_position(&self, token_id: U256) -> Result<()> {
+        self.pm().close_position(token_id).await?;
+        Ok(())
+    }
+
+    pub async fn swap_token(&self, from_token: Address) -> Result<()> {
+        self.pm().execute_swap(from_token).await?;
+        Ok(())
+    }
+
+    pub async fn burn_nft(&self, token_id: U256) -> Result<()> {
+        self.pm().burn_nft(token_id).await?;
         Ok(())
     }
 
@@ -81,8 +102,8 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let (token0, token1, mut tick_lower, mut tick_upper) =
             self.pm().get_position(token_id).await?;
 
-        let mut avg_tick = (tick_lower + tick_upper) / I24::try_from(2)?;
-        let mut tick_mid = avg_tick - (avg_tick % tick_spacing);
+        let mut mid = (tick_lower + tick_upper) / I24::try_from(2)?;
+        let mut tick_mid = mid - (mid % tick_spacing);
 
         let mut width = tick_upper - tick_lower;
         let mut tick_width = width - (width % tick_spacing);
@@ -105,8 +126,9 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             if rebalanced {
                 (_, _, tick_lower, tick_upper) = self.pm().get_position(token_id).await?;
 
-                avg_tick = (tick_lower + tick_upper) / I24::try_from(2)?;
-                tick_mid = avg_tick - (avg_tick % tick_spacing);
+                // Snap the mid tick within a valid tick spacing. Otherwise, its an invalid tick
+                mid = (tick_lower + tick_upper) / I24::try_from(2)?;
+                tick_mid = mid - (mid % tick_spacing);
 
                 width = tick_upper - tick_lower;
                 tick_width = width - (width % tick_spacing);
@@ -134,30 +156,31 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                 .pm()
                 .should_trigger_rebalance(is_shitcoin_token0, current_tick, rebalance_tick)
             {
+                rebalanced = true;
                 println!("Rebalance triggered. Updating position...");
-                let decrease_liquidity_results = self
-                    .pm()
+
+                // TODO: Consider batching the decrease_liquidity, collect and mint calls.
+
+                self.pm()
                     .decrease_liquidity(token_id, liquidity, U256::ZERO, U256::ZERO)
                     .await?;
+                let collect_results = self.pm().collect(token_id).await?;
 
                 if is_shitcoin_token0 {
                     tick_lower = tick_mid;
                     tick_upper = tick_lower + tick_width;
-                    
+
                     // TODO: If shitcoin is token0, then amount1 should be all I need. But the problem is I think its already in wei or if it is USDC, the decimals will be different. Since shitcoin is token0, all the amount we need will be in amount1. Amount0 should be zero or close to it since at this point of the rebalancing we should be in all of token1. So if I knew for sure the returned amount1 amount was in wei and had 18 decimals like an erc20, I would have just tried to divide the amount1 by 2 and use that as the desired amounts for amount0_desired and amount1_desired...but I'm not sure.
-                    
-                    let amount_desired = decrease_liquidity_results.amount1 / U256::from(2);
-                    
-                    // Get the slippage and calculate the min acceptable amounts
-                    // Get the wallet address
-                    // Get the deadline
-                    
+
+                    let amount_desired = collect_results.token1_collected / U256::from(2);
+
+                    let wallet = self.app.wallet_address;
+                    let deadline = deadline();
+
                     // Build the mint params
-                    let mintParams = MintParams{};
-                    
-                    self.pm().open_position(mintParams);
-                    
-                    rebalanced = true;
+                    // let mintParams = MintParams {};
+
+                    // self.pm().open_position(mintParams);
                 } else {
                     // TODO: Replace this with rebalancing with open_position logic
                     self.pm().update_trailing_stop_loss(
@@ -178,18 +201,8 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         Ok(())
     }
 
-    pub async fn close_position(&self, token_id: U256) -> Result<()> {
-        self.pm().close_position(token_id).await?;
-        Ok(())
-    }
-
-    pub async fn swap_token(&self, from_token: Address) -> Result<()> {
-        self.pm().execute_swap(from_token).await?;
-        Ok(())
-    }
-
-    pub async fn burn_nft(&self, token_id: U256) -> Result<()> {
-        self.pm().burn_nft(token_id).await?;
-        Ok(())
+    pub async fn get_decimals(&self, token: Address) -> Result<u8> {
+        let token_contract = IERC20::new(token, &self.pm().provider);
+        Ok(token_contract.decimals().call().await?)
     }
 }
