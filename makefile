@@ -1,4 +1,4 @@
-.PHONY: reinstall build-image deploy set-keystore-env-var 
+.PHONY: reinstall build-image deploy set-keystore-env-var
 
 IMAGE_NAME := registry.fly.io/apogee:latest
 
@@ -24,3 +24,11 @@ deploy: build-image
 
 set-keystore-env-var:
 	fly secrets set KEYSTORE_JSON="$(cat keystore/apogee.json | base64 -w 0)" -a apogee
+
+logs:
+	@if [ -z "$(machine)" ]; then \
+	echo "Error: Must provide machine number"; \
+	echo "Usage: make logs machine=<value>"; \
+	exit 1; \
+	fi
+	fly logs -i $(machine)
