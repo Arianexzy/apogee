@@ -3,10 +3,12 @@ use crate::config::app::AppConfig;
 use crate::config::chains::base::BaseNetwork;
 use crate::contracts::INonfungiblePositionManager::MintParams;
 use crate::contracts::INonfungiblePositionManager::{Collect, DecreaseLiquidity};
-use crate::contracts::{IERC20, INonfungiblePositionManager};
+use crate::contracts::{IERC20, INonfungiblePositionManager, IUniswapV3Pool};
 use crate::dex::base::addresses::{self, ETH_ADDRESS, STABLE_COINS, USDC_ADDRESS};
+use crate::utils::helpers::deadline;
+use crate::utils::tick_math::price_to_tick;
 use alloy::primitives::aliases::I24;
-use alloy::primitives::{Address, B256, U256};
+use alloy::primitives::{Address, B256, U256, utils::parse_units};
 use alloy::providers::Provider;
 use eyre::{Result, bail, eyre};
 use op_alloy_network::Optimism;
@@ -35,6 +37,19 @@ pub struct CollectFeesResult {
     pub success: bool,
 }
 
+#[derive(Debug)]
+pub struct OpenPositionParams {
+    pub token0: Address,
+    pub token1: Address,
+    pub pool_address: Address,
+    pub price_lower: f64,
+    pub price_upper: f64,
+    pub amount0_desired: String,
+    pub amount1_desired: String,
+    pub amount0_min: U256,
+    pub amount1_min: U256,
+}
+
 #[derive(Clone)]
 pub struct PositionManager<P> {
     app: AppConfig,
@@ -55,6 +70,13 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         }
     }
 
+    pub async fn get_pool_contract(
+        &self,
+        pool_address: Address,
+    ) -> Result<IUniswapV3Pool::IUniswapV3PoolInstance<impl Provider<Optimism>, Optimism>> {
+        Ok(IUniswapV3Pool::new(pool_address, &self.provider))
+    }
+
     pub async fn get_position(&self, token_id: U256) -> Result<(Address, Address, I24, I24)> {
         let position = self.nfpm.positions(token_id).call().await?;
         Ok((
@@ -65,11 +87,86 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         ))
     }
 
-    pub async fn open_position(&self, params: MintParams) -> Result<()> {
-        self.approve_transfer_to_nfpm(params.token0, params.amount0Desired)
+    pub async fn check_pool_data(&self, pool_address: Address) -> Result<()> {
+        let pool_contract = self.get_pool_contract(pool_address).await?;
+
+        let slot0 = pool_contract.slot0().call().await?;
+        let fee = pool_contract.fee().call().await?;
+        let liquidity = pool_contract.liquidity().call().await?;
+        let tick_spacing = pool_contract.tickSpacing().call().await?;
+
+        println!("Current tick: {}", slot0.tick);
+        println!("Current sqrtPriceX96: {}", slot0.sqrtPriceX96);
+        println!("Current Fee Tier: {}", fee);
+        println!("Current Liquidity: {}", liquidity);
+        println!("Current Tick Spacing: {}", tick_spacing);
+
+        Ok(())
+    }
+
+    pub async fn open_position(&self, params: OpenPositionParams) -> Result<()> {
+        let wallet = self.app.wallet_address;
+        let deadline = deadline();
+        let decimals_token0 = self.get_decimals(params.token0).await?;
+        let decimals_token1 = self.get_decimals(params.token1).await?;
+
+        let raw_amount0_desired =
+            parse_units(params.amount0_desired.as_str(), decimals_token0)?.into();
+        let raw_amount1_desired =
+            parse_units(params.amount1_desired.as_str(), decimals_token1)?.into();
+
+        let pool_contract = self.get_pool_contract(params.pool_address).await?;
+        let tick_spacing = pool_contract.tickSpacing().call().await?;
+        let fee = pool_contract.fee().call().await?;
+
+        let tick_lower = price_to_tick(
+            params.price_lower,
+            decimals_token0,
+            decimals_token1,
+            tick_spacing,
+        )?;
+        let tick_upper = price_to_tick(
+            params.price_upper,
+            decimals_token0,
+            decimals_token1,
+            tick_spacing,
+        )?;
+
+        if tick_lower >= tick_upper {
+            bail!("Invalid range: tick_lower must be < tick_upper");
+        }
+        let params = MintParams {
+            token0: params.token0,
+            token1: params.token1,
+            fee,
+            tickLower: tick_lower,
+            tickUpper: tick_upper,
+            amount0Desired: raw_amount0_desired,
+            amount1Desired: raw_amount1_desired,
+            amount0Min: params.amount0_min,
+            amount1Min: params.amount1_min,
+            recipient: wallet,
+            deadline: deadline,
+        };
+
+        println!("Opening position with params:");
+        println!("  Token0: {}", params.token0);
+        println!("  Token1: {}", params.token1);
+        println!("  Fee: {}", fee);
+        println!("  Tick Range: {} to {}", tick_lower, tick_upper);
+        println!("  Amount0 Desired: {}", raw_amount0_desired);
+        println!("  Amount1 Desired: {}", raw_amount1_desired);
+        println!("  Recipient: {}", wallet);
+
+        let approve_token0_tx = self
+            .approve_transfer_to_nfpm(params.token0, params.amount0Desired)
             .await?;
-        self.approve_transfer_to_nfpm(params.token1, params.amount1Desired)
+        println!("Approve Token0 Tx Hash: {}", approve_token0_tx);
+
+        let approve_token1_tx = self
+            .approve_transfer_to_nfpm(params.token1, params.amount1Desired)
             .await?;
+        println!("Approve Token1 Tx Hash: {}", approve_token1_tx);
 
         let tx = self.nfpm.mint(params).send().await?.get_receipt().await?;
 
@@ -256,7 +353,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         Ok(())
     }
 
-    pub async fn get_token_balance(&self, token: Address) -> Result<U256> {
+    async fn get_token_balance(&self, token: Address) -> Result<U256> {
         let token_contract: IERC20::IERC20Instance<_, Optimism> =
             IERC20::new(token, &self.provider);
         Ok(token_contract
@@ -426,5 +523,10 @@ impl<P: Provider<Optimism>> PositionManager<P> {
                 println!("Updated stop loss to: {stop_loss}");
             }
         }
+    }
+
+    pub async fn get_decimals(&self, token: Address) -> Result<u8> {
+        let token_contract = IERC20::new(token, &self.provider);
+        Ok(token_contract.decimals().call().await?)
     }
 }

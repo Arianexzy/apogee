@@ -1,9 +1,7 @@
-use crate::dex::base::uniswap_v3_dex::UniV3Controller;
-use crate::utils::tick_math::price_to_tick;
-use crate::{contracts::INonfungiblePositionManager::MintParams, utils::helpers::deadline};
-use alloy::primitives::{Address, U256, utils::parse_units};
+use crate::dex::base::{position_manager::OpenPositionParams, uniswap_v3_dex::UniV3Controller};
+use alloy::primitives::{Address, U256};
 use clap::Subcommand;
-use eyre::{Result, bail};
+use eyre::Result;
 
 #[derive(Subcommand)]
 pub enum LPCommands {
@@ -81,7 +79,7 @@ impl LPCommands {
             }
 
             LPCommands::SwapToken { from_token } => {
-                controller.swap_token(from_token).await?;
+                controller.swap_token_for_usdc(from_token).await?;
             }
 
             LPCommands::BurnNft { token_id } => {
@@ -99,49 +97,17 @@ impl LPCommands {
                 amount0_min,
                 amount1_min,
             } => {
-                let wallet = controller.app.wallet_address;
-                let deadline = deadline();
-                let decimals_token0 = controller.get_decimals(token0).await?;
-                let decimals_token1 = controller.get_decimals(token1).await?;
-
-                let raw_amount0_desired = parse_units(&amount0_desired, decimals_token0)?.into();
-                let raw_amount1_desired = parse_units(&amount1_desired, decimals_token1)?.into();
-
-                let pool_contract = controller.get_pool_contract(pool_address).await?;
-                let tick_spacing = pool_contract.tickSpacing().call().await?;
-                let fee = pool_contract.fee().call().await?;
-
-                let tick_lower =
-                    price_to_tick(price_lower, decimals_token0, decimals_token1, tick_spacing)?;
-                let tick_upper =
-                    price_to_tick(price_upper, decimals_token0, decimals_token1, tick_spacing)?;
-
-                if tick_lower >= tick_upper {
-                    bail!("Invalid range: tick_lower must be < tick_upper");
-                }
-                let params = MintParams {
+                let params = OpenPositionParams {
                     token0,
                     token1,
-                    fee,
-                    tickLower: tick_lower,
-                    tickUpper: tick_upper,
-                    amount0Desired: raw_amount0_desired,
-                    amount1Desired: raw_amount1_desired,
-                    amount0Min: amount0_min,
-                    amount1Min: amount1_min,
-                    recipient: wallet,
-                    deadline: deadline,
+                    pool_address,
+                    price_lower,
+                    price_upper,
+                    amount0_desired,
+                    amount1_desired,
+                    amount0_min,
+                    amount1_min,
                 };
-
-                println!("Opening position with params:");
-                println!("  Token0: {}", token0);
-                println!("  Token1: {}", token1);
-                println!("  Fee: {}", fee);
-                println!("  Tick Range: {} to {}", tick_lower, tick_upper);
-                println!("  Amount0 Desired: {}", raw_amount0_desired);
-                println!("  Amount1 Desired: {}", raw_amount1_desired);
-                println!("  Recipient: {}", wallet);
-
                 controller.open_position(params).await?;
             }
         };
