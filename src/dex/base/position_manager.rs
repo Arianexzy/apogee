@@ -87,6 +87,20 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         ))
     }
 
+    pub async fn get_decimals(&self, token: Address) -> Result<u8> {
+        let token_contract = IERC20::new(token, &self.provider);
+        Ok(token_contract.decimals().call().await?)
+    }
+
+    async fn get_token_balance(&self, token: Address) -> Result<U256> {
+        let token_contract: IERC20::IERC20Instance<_, Optimism> =
+            IERC20::new(token, &self.provider);
+        Ok(token_contract
+            .balanceOf(self.app.wallet_address)
+            .call()
+            .await?)
+    }
+
     pub async fn check_pool_data(&self, pool_address: Address) -> Result<()> {
         let pool_contract = self.get_pool_contract(pool_address).await?;
 
@@ -167,6 +181,8 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             .approve_transfer_to_nfpm(params.token1, params.amount1Desired)
             .await?;
         println!("Approve Token1 Tx Hash: {}", approve_token1_tx);
+        
+        // TODO: Check if i have enough token with get_token_balance
 
         let tx = self.nfpm.mint(params).send().await?.get_receipt().await?;
 
@@ -184,12 +200,18 @@ impl<P: Provider<Optimism>> PositionManager<P> {
     async fn approve_transfer_to_nfpm(&self, token: Address, value: U256) -> Result<B256> {
         let token_contract = IERC20::new(token, &self.provider);
 
+        // TODO: Before approving, check that the token doesn't already have approval first
+        // I think I did something like this in the OKX API
+
         // Send approval transaction
         let pending_tx = token_contract
             .approve(addresses::NONFUNGIBLE_POSITION_MANAGER, value)
             .send()
             .await?;
-        let receipt = pending_tx.get_receipt().await?;
+        let receipt = pending_tx
+            .with_required_confirmations(2)
+            .get_receipt()
+            .await?;
 
         if !receipt.inner.inner.status() {
             return Err(eyre!("Approval transaction failed"));
@@ -201,6 +223,8 @@ impl<P: Provider<Optimism>> PositionManager<P> {
     //** REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN.
     pub async fn close_position(&self, token_id: U256) -> Result<()> {
         let positions = self.nfpm.positions(token_id).call().await?;
+        
+        // TODO: Batch call the decrease and collect functions
 
         let decrease_result = self
             .decrease_liquidity(token_id, positions.liquidity, U256::ZERO, U256::ZERO)
@@ -259,7 +283,10 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         };
 
         let pending_tx = self.nfpm.decreaseLiquidity(decrease_params).send().await?;
-        let receipt = pending_tx.get_receipt().await?;
+        let receipt = pending_tx
+            .with_required_confirmations(2)
+            .get_receipt()
+            .await?;
 
         let success = receipt.inner.inner.status();
         let tx_hash = format!("{:?}", receipt.inner.transaction_hash);
@@ -295,7 +322,10 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         };
 
         let pending_tx = self.nfpm.collect(collect_params).send().await?;
-        let receipt = pending_tx.get_receipt().await?;
+        let receipt = pending_tx
+            .with_required_confirmations(2)
+            .get_receipt()
+            .await?;
 
         let success = receipt.inner.inner.status();
         let tx_hash = format!("{:?}", receipt.inner.transaction_hash);
@@ -353,92 +383,23 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         Ok(())
     }
 
-    async fn get_token_balance(&self, token: Address) -> Result<U256> {
-        let token_contract: IERC20::IERC20Instance<_, Optimism> =
-            IERC20::new(token, &self.provider);
-        Ok(token_contract
-            .balanceOf(self.app.wallet_address)
-            .call()
-            .await?)
-    }
-
     pub async fn burn_nft(&self, token_id: U256) -> Result<bool> {
-        const MAX_RETRIES: u32 = 3;
-        const RETRY_DELAY_SECONDS: u64 = 2;
+        let pending_tx = self.nfpm.burn(token_id).send().await?;
+        let receipt = pending_tx
+            .with_required_confirmations(2)
+            .get_receipt()
+            .await?;
 
-        // Blockchain needs time to update balances, so we need to check it first
-        // as Uniswap burn function will revert if all three of these balances below are not zero
-        for attempt in 1..=MAX_RETRIES {
-            let position = self.nfpm.positions(token_id).call().await?;
-
-            if position.liquidity > 0 || position.tokensOwed0 > 0 || position.tokensOwed1 > 0 {
-                println!(
-                    "Attempt {}: Position not ready for burn - Liquidity: {}, TokensOwed0: {}, TokensOwed1: {}",
-                    attempt, position.liquidity, position.tokensOwed0, position.tokensOwed1
-                );
-
-                if attempt < MAX_RETRIES {
-                    println!("Waiting {} seconds before retry...", RETRY_DELAY_SECONDS);
-                    tokio::time::sleep(tokio::time::Duration::from_secs(RETRY_DELAY_SECONDS)).await;
-                    continue;
-                } else {
-                    return Err(eyre!(
-                        "Position still not cleared after {} attempts - Liquidity: {}, TokensOwed0: {}, TokensOwed1: {}",
-                        MAX_RETRIES,
-                        position.liquidity,
-                        position.tokensOwed0,
-                        position.tokensOwed1
-                    ));
-                }
-            }
-
-            match self.nfpm.burn(token_id).send().await {
-                Ok(pending_tx) => {
-                    let receipt = pending_tx.get_receipt().await?;
-                    let success = receipt.inner.inner.status();
-
-                    match success {
-                        true => {
-                            println!(
-                                "NFT Position {} burned successfully on attempt {}. TX: {}",
-                                token_id, attempt, receipt.inner.transaction_hash
-                            );
-                            return Ok(true);
-                        }
-                        false => {
-                            println!(
-                                "Attempt {}: Failed to burn NFT Position {}. TX: {}",
-                                attempt, token_id, receipt.inner.transaction_hash
-                            );
-
-                            if attempt < MAX_RETRIES {
-                                println!("Waiting {} seconds before retry...", RETRY_DELAY_SECONDS);
-                                tokio::time::sleep(tokio::time::Duration::from_secs(
-                                    RETRY_DELAY_SECONDS,
-                                ))
-                                .await;
-                            }
-                        }
-                    }
-                }
-                Err(e) => {
-                    println!(
-                        "Attempt {}: Burn transaction failed with error: {}",
-                        attempt, e
-                    );
-
-                    if attempt < MAX_RETRIES {
-                        println!("Waiting {} seconds before retry...", RETRY_DELAY_SECONDS);
-                        tokio::time::sleep(tokio::time::Duration::from_secs(RETRY_DELAY_SECONDS))
-                            .await;
-                    } else {
-                        return Err(e.into());
-                    }
-                }
-            }
+        if !receipt.inner.inner.status() {
+            return Err(eyre!("Failed to burn NFT Position {}", token_id));
         }
 
-        Err(eyre!("Failed to burn NFT after {} attempts", MAX_RETRIES))
+        println!(
+            "NFT Position {} burned successfully. TX: {}",
+            token_id, receipt.inner.transaction_hash
+        );
+
+        Ok(true)
     }
 
     pub fn determine_shitcoin(&self, token0: Address, token1: Address) -> Address {
@@ -523,10 +484,5 @@ impl<P: Provider<Optimism>> PositionManager<P> {
                 println!("Updated stop loss to: {stop_loss}");
             }
         }
-    }
-
-    pub async fn get_decimals(&self, token: Address) -> Result<u8> {
-        let token_contract = IERC20::new(token, &self.provider);
-        Ok(token_contract.decimals().call().await?)
     }
 }
