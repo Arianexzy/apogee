@@ -6,11 +6,15 @@
 app = "apogee"
 primary_region = "sin"
 
-[build]
-  image = "registry.fly.io/apogee:deployment-latest"
+# [build]
+#   image = "registry.fly.io/apogee:deployment-latest"
 
 # [processes]
 #   app = "/usr/local/bin/apogee"
 
 [[vm]]
   size = "shared-cpu-1x"
+
+[[files]]
+  guest_path = "/app/keystore/apogee.json"
+  secret_name = "KEYSTORE_JSON"

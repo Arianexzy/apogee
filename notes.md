@@ -24,3 +24,14 @@ Pool Address: 0xdA6cD43693fB69f6048FeE311347407506F9D196
 
 
 REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN. 
+
+
+
+kss@KSS ~/c/apogee (main)> fly machine run -a apogee registry.fly.io/apogee:updated-entrypoint -- lp rebalancer --token-id 3883340 --pool-address 0x9144A6e8ad6f56db96daC444eB173831660Ba3e5
+
+// Comand to set my keystore file as an env var so I don't have to upload it to fly.io
+kss@KSS ~/c/apogee (main)> fly secrets set KEYSTORE_JSON="$(cat keystore/apogee.json | base64 -w 0)" -a apogee
+
+
+// Docker command
+docker build -t registry.fly.io/apogee:v$(date +%Y%m%d_%H%M%S) .

@@ -1,3 +1,23 @@
-.PHONY: reinstall
+.PHONY: reinstall build-image deploy
+
+IMAGE_NAME := registry.fly.io/apogee:latest
+
 reinstall:
 	cargo install --path . --force
+
+build-image:
+	docker build -t $(IMAGE_NAME) .
+	fly auth docker
+	docker push $(IMAGE_NAME)
+
+# Deploy a new Fly machine with the CLI command, using provided token_id, pool_address, and machine_name
+# Usage: make deploy token_id=<value> pool_address=<value> machine_name=<name>
+# Example: make deploy token_id=3883340 pool_address=0x9144A6e8ad6f56db96daC444eB173831660Ba3e5 machine_name=usdc-weth
+deploy: build-image
+	@if [ -z "$(token_id)" ] || [ -z "$(pool_address)" ] || [ -z "$(machine_name)" ]; then \
+		echo "Error: Must provide token_id, pool_address, and machine_name."; \
+		echo "Usage: make deploy token_id=<value> pool_address=<value> machine_name=<name>"; \
+		echo "Example: make deploy token_id=3883340 pool_address=0x9144A6e8ad6f56db96daC444eB173831660Ba3e5 machine_name=usdc-weth"; \
+		exit 1; \
+	fi
+	fly machine run -a apogee --name $(machine_name) $(IMAGE_NAME) --file-secret /app/keystore/apogee.json=KEYSTORE_JSON -- lp rebalancer --token-id $(token_id) --pool-address $(pool_address)
