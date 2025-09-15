@@ -17,7 +17,10 @@ Pool filtering:
 - Composite Score. It be nice to have some metric that scores the value of the pool like Elon has the idiot index.
   - For example, Score = (Fees/TVL_daily × 0.6) + (Volume/TVL × 0.3) + (Age factor × 0.1)
 
-AVNT/USDC:
-Original Investment: $9.61
-Token ID: 3883340
-Pool Address: 0x9144A6e8ad6f56db96daC444eB173831660Ba3e5
+WETH/TAIRO:
+Original Investment: $9.78
+Token ID: 3886848 
+Pool Address: 0xdA6cD43693fB69f6048FeE311347407506F9D196
+
+
+REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN. 
