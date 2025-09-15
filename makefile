@@ -1,4 +1,4 @@
-.PHONY: reinstall build-image deploy
+.PHONY: reinstall build-image deploy set-keystore-env-var 
 
 IMAGE_NAME := registry.fly.io/apogee:latest
 
@@ -21,3 +21,6 @@ deploy: build-image
 		exit 1; \
 	fi
 	fly machine run -a apogee --name $(machine_name) $(IMAGE_NAME) --file-secret /app/keystore/apogee.json=KEYSTORE_JSON -- lp rebalancer --token-id $(token_id) --pool-address $(pool_address)
+
+set-keystore-env-var:
+	fly secrets set KEYSTORE_JSON="$(cat keystore/apogee.json | base64 -w 0)" -a apogee
