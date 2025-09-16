@@ -46,10 +46,9 @@ impl OkxService {
         let from_token = USDC_ADDRESS;
         let to_token = WETH_ADDRESS;
         let amount = U256::from(10000);
-        let slippage = "0.005".to_string();
 
         self.aggregator
-            .execute_swap(native_token_address, from_token, to_token, amount, slippage)
+            .execute_swap(native_token_address, from_token, to_token, amount)
             .await?;
         Ok(())
     }

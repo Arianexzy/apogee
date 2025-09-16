@@ -39,7 +39,6 @@ impl Aggregator {
         from_token: Address,
         to_token: Address,
         amount: U256,
-        slippage: String,
     ) -> Result<TransactionReceipt> {
         println!("Executing Swap...");
 
@@ -50,6 +49,7 @@ impl Aggregator {
 
         let wallet = self.web3.app.wallet_address;
         let signer = &self.web3.app.signer;
+        let slippage = self.web3.app.slippage.clone();
 
         let swap_tx = self
             .build_swap_transaction(from_token, to_token, amount, wallet, slippage)

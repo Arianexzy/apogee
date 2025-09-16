@@ -9,16 +9,19 @@ pub type Signer = PrivateKeySigner;
 pub struct AppConfig {
     pub wallet_address: Address,
     pub signer: Signer,
+    pub slippage: String,
 }
 
 impl AppConfig {
     pub fn new() -> Result<Self> {
         let wallet_address = Self::get_wallet_address()?;
         let signer = Self::load_signer()?;
+        let slippage = Self::get_slippage();
 
         Ok(Self {
             wallet_address,
             signer,
+            slippage,
         })
     }
 
@@ -36,5 +39,9 @@ impl AppConfig {
         let path = keystore_dir.join(format!("{}.json", keystore_name));
 
         Ok(Signer::decrypt_keystore(path, password)?)
+    }
+
+    fn get_slippage() -> String {
+        "0.005".to_string()
     }
 }
