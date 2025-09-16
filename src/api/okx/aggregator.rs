@@ -6,13 +6,13 @@ use crate::api::okx::{
 };
 use crate::config::app::Signer;
 use crate::utils::helpers::convert_string_address_to_alloy_address;
-use alloy::primitives::{Address, Bytes, TxHash, U256};
-use alloy::providers::Provider;
-use alloy::rpc::types::{TransactionReceipt, TransactionRequest};
+use alloy::{
+    primitives::{Address, Bytes, TxHash, U256},
+    providers::Provider,
+    rpc::types::{TransactionReceipt, TransactionRequest},
+};
 use eyre::{Result, eyre};
-use std::str::FromStr;
-use std::sync::Arc;
-use std::time::Duration;
+use std::{str::FromStr, sync::Arc, time::Duration};
 
 pub struct Aggregator {
     approval: ApprovalManager,

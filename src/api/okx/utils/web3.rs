@@ -1,19 +1,12 @@
 use crate::config::app::{AppConfig, Signer};
-use alloy::rpc::types::TransactionRequest;
-use alloy::sol;
+use crate::contracts::IERC20;
 use alloy::{
     network::Ethereum,
     primitives::{Address, Bytes, U256},
     providers::{DynProvider, Provider, ProviderBuilder},
+    rpc::types::TransactionRequest,
 };
 use eyre::Result;
-
-sol! {
-  #[sol(rpc)]
-  interface IERC20 {
-    function allowance(address owner, address spender) external view returns (uint256);
-  }
-}
 
 pub struct Web3 {
     pub app: AppConfig,
