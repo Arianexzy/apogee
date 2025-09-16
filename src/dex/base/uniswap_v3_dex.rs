@@ -1,11 +1,16 @@
-use crate::config::app::AppConfig;
-use crate::config::chains::base::BaseNetwork;
-use crate::dex::base::addresses::STABLE_COINS;
-use crate::dex::base::position_manager::{OpenPositionParams, PositionManager};
+use crate::config::{app::AppConfig, chains::base::BaseNetwork};
+use crate::contracts::INonfungiblePositionManager::MintParams;
+use crate::dex::base::{
+    addresses::STABLE_COINS,
+    position_manager::{OpenPositionParams, PositionManager},
+    utils::*,
+};
 use crate::utils::helpers::deadline;
-use alloy::primitives::aliases::I24;
-use alloy::primitives::{Address, U256};
-use alloy::providers::Provider;
+use alloy::{
+    primitives::aliases::I24,
+    primitives::{Address, U256},
+    providers::Provider,
+};
 use eyre::Result;
 use op_alloy_network::Optimism;
 use std::sync::Arc;
@@ -62,8 +67,13 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
     }
 
     pub async fn swap_token_for_usdc(&self, from_token: Address) -> Result<()> {
-        self.pm().execute_swap(from_token).await?;
+        self.pm().swap_all_to_usdc_from(from_token).await?;
         Ok(())
+    }
+    
+    pub async fn swap_tokens(&self, from_token: Address, to_token: Address, amount: U256) -> Result<()> {
+      self.pm().swap(from_token, to_token, amount).await?;
+      Ok(())
     }
 
     pub async fn burn_nft(&self, token_id: U256) -> Result<()> {
@@ -82,101 +92,106 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let (token0, token1, mut tick_lower, mut tick_upper) =
             self.pm().get_position(token_id).await?;
 
-        let mut mid = (tick_lower + tick_upper) / I24::try_from(2)?;
-        let mut tick_mid = mid - (mid % tick_spacing);
+        let mut tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
+        let mut tick_mid_snapped = tick_mid - (tick_mid % tick_spacing);
 
-        let mut width = tick_upper - tick_lower;
-        let mut tick_width = width - (width % tick_spacing);
+        let mut tick_width = tick_upper - tick_lower;
+        let mut tick_width_snapped = tick_width - (tick_width % tick_spacing);
 
         let is_shitcoin_token0 = !STABLE_COINS.contains(&token0);
 
-        let mut stop_loss =
-            self.pm()
-                .determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper);
-        
+        let mut stop_loss = determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper);
+
         // TODO: Convert the tick to price so i can see where the price stop loss is
         println!("Position setup - Stop loss at tick: {}", stop_loss);
 
         let mut rebalance_tick =
-            self.pm()
-                .determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper);
+            determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper);
 
         let mut rebalanced = false;
 
         loop {
             // Update all the variables if a rebalance occurred
-            // if rebalanced {
-            //     (_, _, tick_lower, tick_upper) = self.pm().get_position(token_id).await?;
+            if rebalanced {
+                (_, _, tick_lower, tick_upper) = self.pm().get_position(token_id).await?;
 
-            //     // Snap the mid tick within a valid tick spacing. Otherwise, its an invalid tick
-            //     mid = (tick_lower + tick_upper) / I24::try_from(2)?;
-            //     tick_mid = mid - (mid % tick_spacing);
+                // Snap the mid tick within a valid tick spacing. Otherwise, its an invalid tick
+                tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
+                tick_mid_snapped = tick_mid - (tick_mid % tick_spacing);
 
-            //     width = tick_upper - tick_lower;
-            //     tick_width = width - (width % tick_spacing);
+                tick_width = tick_upper - tick_lower;
+                tick_width_snapped = tick_width - (tick_width % tick_spacing);
 
-            //     let positions = self.pm().nfpm.positions(token_id).call().await?;
-            //     liquidity = positions.liquidity;
+                let positions = self.pm().nfpm.positions(token_id).call().await?;
+                liquidity = positions.liquidity;
 
-            //     rebalanced = false;
-            // }
+                rebalanced = false;
+            }
 
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
-            
+
             // TODO: Convert the tick to price so i can see where the price is with the tick
             println!("Current Tick: {}", current_tick);
 
-            if self
-                .pm()
-                .should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss)
-            {
+            if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss) {
                 println!("Stop loss triggered. Closing position...");
                 self.pm().close_position(token_id).await?;
                 break;
             }
 
-            // if self
-            //     .pm()
-            //     .should_trigger_rebalance(is_shitcoin_token0, current_tick, rebalance_tick)
-            // {
-            //     rebalanced = true;
-            //     println!("Rebalance triggered. Updating position...");
+            if should_trigger_rebalance(is_shitcoin_token0, current_tick, rebalance_tick) {
+                rebalanced = true;
+                println!("Rebalance triggered. Updating position...");
 
-            //     // TODO: Consider batching the decrease_liquidity, collect and mint calls.
+                // TODO: Consider batching the decrease_liquidity, collect and mint calls.
 
-            //     self.pm()
-            //         .decrease_liquidity(token_id, liquidity, U256::ZERO, U256::ZERO)
-            //         .await?;
-            //     let collect_results = self.pm().collect(token_id).await?;
+                self.pm()
+                    .decrease_liquidity(token_id, liquidity, U256::ZERO, U256::ZERO)
+                    .await?;
+                let collect_results = self.pm().collect(token_id).await?;
 
-            //     if is_shitcoin_token0 {
-            //         tick_lower = tick_mid;
-            //         tick_upper = tick_lower + tick_width;
+                if is_shitcoin_token0 {
+                    tick_lower = tick_mid_snapped;
+                    // TODO: I need to verify that this will always result in a valid tick
+                    tick_upper = tick_lower + tick_width_snapped;
 
-            //         // TODO: If shitcoin is token0, then amount1 should be all I need. But the problem is I think its already in wei or if it is USDC, the decimals will be different. Since shitcoin is token0, all the amount we need will be in amount1. Amount0 should be zero or close to it since at this point of the rebalancing we should be in all of token1. So if I knew for sure the returned amount1 amount was in wei and had 18 decimals like an erc20, I would have just tried to divide the amount1 by 2 and use that as the desired amounts for amount0_desired and amount1_desired...but I'm not sure.
+                    // TODO: If shitcoin is token0, then amount1 should be all I need. But the problem is I think its already in wei or if it is USDC, the decimals will be different. Since shitcoin is token0, all the amount we need will be in amount1. Amount0 should be zero or close to it since at this point of the rebalancing we should be in all of token1. So if I knew for sure the returned amount1 amount was in wei and had 18 decimals like an erc20, I would have just tried to divide the amount1 by 2 and use that as the desired amounts for amount0_desired and amount1_desired...but I'm not sure.
 
-            //         let amount_desired = collect_results.token1_collected / U256::from(2);
+                    let amount_desired = collect_results.token1_collected / U256::from(2);
 
-            //         let wallet = self.app.wallet_address;
-            //         let deadline = deadline();
+                    // TODO: I need to swap back into the shitcoin
 
-            //         // Build the mint params
-            //         // let mintParams = MintParams {};
+                    let wallet = self.app.wallet_address;
+                    let deadline = deadline();
 
-            //         // self.pm().open_position(mintParams);
-            //     } else {
-            //         // TODO: Replace this with rebalancing with open_position logic
-            //         self.pm().update_trailing_stop_loss(
-            //             is_shitcoin_token0,
-            //             current_tick,
-            //             &mut stop_loss,
-            //             tick_lower,
-            //             tick_upper,
-            //             tick_mid,
-            //         );
-            //     }
-            // }
+                    let params = MintParams {
+                        token0,
+                        token1,
+                        fee,
+                        tickLower: tick_lower,
+                        tickUpper: tick_upper,
+                        amount0Desired: raw_amount0_desired,
+                        amount1Desired: raw_amount1_desired,
+                        amount0Min: U256::ZERO,
+                        amount1Min: U256::ZERO,
+                        recipient: wallet,
+                        deadline: deadline,
+                    };
+
+                    self.pm().open_position(params);
+                } else {
+                    // TODO: Replace this with rebalancing with open_position logic
+                    self.pm().update_trailing_stop_loss(
+                        is_shitcoin_token0,
+                        current_tick,
+                        &mut stop_loss,
+                        tick_lower,
+                        tick_upper,
+                        tick_mid,
+                    );
+                }
+            }
 
             println!("Sleeping for 10 minutes");
             tokio::time::sleep(tokio::time::Duration::from_secs(600)).await;

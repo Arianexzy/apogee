@@ -40,7 +40,10 @@ impl Aggregator {
         to_token: Address,
         amount: U256,
     ) -> Result<TransactionReceipt> {
-        println!("Executing Swap...");
+        println!(
+            "--- Swapping From Token: {}, To Token: {}",
+            from_token, to_token
+        );
 
         // Check allowance (skip for native token)
         if from_token != native_token_address {

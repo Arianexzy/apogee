@@ -19,9 +19,15 @@ pub enum LPCommands {
         #[arg(long)]
         token_id: U256,
     },
-    SwapToken {
+    SwapAllForUSDC {
+        #[arg(long, help = "This will swap all of the given token for USDC")]
+        from_token: Address,
+    },
+    SwapTokens {
         #[arg(long)]
         from_token: Address,
+        to_token: Address,
+        amount: U256,
     },
     BurnNft {
         #[arg(long)]
@@ -78,8 +84,16 @@ impl LPCommands {
                 controller.close_position(token_id).await?;
             }
 
-            LPCommands::SwapToken { from_token } => {
+            LPCommands::SwapAllForUSDC { from_token } => {
                 controller.swap_token_for_usdc(from_token).await?;
+            }
+
+            LPCommands::SwapTokens {
+                from_token,
+                to_token,
+                amount,
+            } => {
+                controller.swap_tokens(from_token, to_token, amount).await?;
             }
 
             LPCommands::BurnNft { token_id } => {

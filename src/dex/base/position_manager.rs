@@ -1,15 +1,22 @@
 use crate::api::okx::aggregator::Aggregator;
-use crate::config::app::AppConfig;
-use crate::config::chains::base::BaseNetwork;
-use crate::contracts::INonfungiblePositionManager::MintParams;
-use crate::contracts::INonfungiblePositionManager::{Collect, DecreaseLiquidity};
-use crate::contracts::{IERC20, INonfungiblePositionManager, IUniswapV3Pool};
-use crate::dex::base::addresses::{self, ETH_ADDRESS, STABLE_COINS, USDC_ADDRESS};
-use crate::utils::helpers::deadline;
-use crate::utils::tick_math::price_to_tick;
-use alloy::primitives::aliases::I24;
-use alloy::primitives::{Address, B256, U256, utils::parse_units};
-use alloy::providers::Provider;
+use crate::config::{app::AppConfig, chains::base::BaseNetwork};
+use crate::contracts::{
+    INonfungiblePositionManager::MintParams,
+    INonfungiblePositionManager::{Collect, DecreaseLiquidity},
+    {IERC20, INonfungiblePositionManager, IUniswapV3Pool},
+};
+use crate::dex::base::{
+    addresses::{self, ETH_ADDRESS, USDC_ADDRESS},
+    utils::determine_shitcoin,
+};
+use crate::utils::{helpers::deadline, tick_math::price_to_tick};
+use alloy::{
+    primitives::{
+        aliases::I24,
+        {Address, B256, U256, utils::parse_units},
+    },
+    providers::Provider,
+};
 use eyre::{Result, bail, eyre};
 use op_alloy_network::Optimism;
 use std::sync::Arc;
@@ -181,7 +188,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             .approve_transfer_to_nfpm(params.token1, params.amount1Desired)
             .await?;
         println!("Approve Token1 Tx Hash: {}", approve_token1_tx);
-        
+
         // TODO: Check if i have enough token with get_token_balance
 
         let tx = self.nfpm.mint(params).send().await?.get_receipt().await?;
@@ -223,7 +230,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
     //** REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN.
     pub async fn close_position(&self, token_id: U256) -> Result<()> {
         let positions = self.nfpm.positions(token_id).call().await?;
-        
+
         // TODO: Batch call the decrease and collect functions
 
         let decrease_result = self
@@ -241,9 +248,8 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             return Err(eyre!("Failed to collect fees: {}", collect_result.tx_hash));
         }
 
-        let shitcoin = self.determine_shitcoin(positions.token0, positions.token1);
-        println!("Trading away shitcoin: {}", shitcoin);
-        self.execute_swap(shitcoin).await?;
+        let shitcoin = determine_shitcoin(positions.token0, positions.token1);
+        self.swap_all_to_usdc_from(shitcoin).await?;
 
         println!("Burning NFT...");
         self.burn_nft(token_id).await?;
@@ -352,14 +358,38 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         })
     }
 
-    //** REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN.
-    pub async fn execute_swap(&self, from_token: Address) -> Result<()> {
+    pub async fn swap(
+        &self,
+        from_token: Address,
+        to_token: Address,
+        token_amount: U256,
+    ) -> Result<()> {
+        Ok(self
+            .execute_swap(from_token, to_token, token_amount)
+            .await?)
+    }
+
+    pub async fn swap_all_to_usdc_from(&self, from_token: Address) -> Result<()> {
         let token_balance = self.get_token_balance(from_token).await?;
         if token_balance == U256::ZERO {
             println!("Token balance is zero. No swap needed.");
             return Ok(());
         }
+        let to_token = USDC_ADDRESS;
 
+        Ok(self
+            .execute_swap(from_token, to_token, token_balance)
+            .await?)
+    }
+
+    //** REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN.
+    async fn execute_swap(
+        &self,
+        from_token: Address,
+        to_token: Address,
+        token_amount: U256,
+    ) -> Result<()> {
+        // TODO: Consider moving this somwhere so its not OKX is not initialized many times
         let network = BaseNetwork::from_env();
         let okx_aggregator = Aggregator::new(
             network.http_rpc_url.to_string(),
@@ -367,17 +397,9 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         )?;
 
         let native_token_address = ETH_ADDRESS;
-        let to_token = USDC_ADDRESS;
-        let slippage = "0.005".to_string();
 
         okx_aggregator
-            .execute_swap(
-                native_token_address,
-                from_token,
-                to_token,
-                token_balance,
-                slippage,
-            )
+            .execute_swap(native_token_address, from_token, to_token, token_amount)
             .await?;
 
         Ok(())
@@ -400,66 +422,6 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         );
 
         Ok(true)
-    }
-
-    pub fn determine_shitcoin(&self, token0: Address, token1: Address) -> Address {
-        if STABLE_COINS.contains(&token0) {
-            token1
-        } else {
-            token0
-        }
-    }
-
-    pub fn determine_stop_loss_tick(
-        &self,
-        is_shitcoin_token0: bool,
-        tick_lower: I24,
-        tick_upper: I24,
-    ) -> I24 {
-        if is_shitcoin_token0 {
-            tick_lower
-        } else {
-            tick_upper
-        }
-    }
-
-    pub fn determine_rebalance_tick(
-        &self,
-        is_shitcoin_token0: bool,
-        tick_lower: I24,
-        tick_upper: I24,
-    ) -> I24 {
-        if is_shitcoin_token0 {
-            tick_upper
-        } else {
-            tick_lower
-        }
-    }
-
-    pub fn should_trigger_stop_loss(
-        &self,
-        is_shitcoin_token0: bool,
-        current_tick: I24,
-        stop_loss_tick: I24,
-    ) -> bool {
-        if is_shitcoin_token0 {
-            current_tick <= stop_loss_tick
-        } else {
-            current_tick >= stop_loss_tick
-        }
-    }
-
-    pub fn should_trigger_rebalance(
-        &self,
-        is_shitcoin_token0: bool,
-        current_tick: I24,
-        rebalance_tick: I24,
-    ) -> bool {
-        if is_shitcoin_token0 {
-            current_tick >= rebalance_tick
-        } else {
-            current_tick <= rebalance_tick
-        }
     }
 
     pub fn update_trailing_stop_loss(
