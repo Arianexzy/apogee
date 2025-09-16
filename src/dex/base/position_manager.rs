@@ -204,17 +204,22 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         Ok(())
     }
 
-    async fn approve_transfer_to_nfpm(&self, token: Address, value: U256) -> Result<B256> {
-        let token_contract = IERC20::new(token, &self.provider);
+    async fn approve_transfer_to_nfpm(&self, token: Address, amount: U256) -> Result<B256> {
+        println!("Approving tokens...");
 
-        // TODO: Before approving, check that the token doesn't already have approval first
-        // I think I did something like this in the OKX API
+        let token_contract = IERC20::new(token, &self.provider);
+        let wallet = self.app.wallet_address;
+        let spender = addresses::NONFUNGIBLE_POSITION_MANAGER;
+
+        let current_allowance = token_contract.allowance(wallet, spender).call().await?;
+
+        if current_allowance >= amount {
+            println!("Sufficent allowance already exists for token: {}", token);
+            return Ok(B256::ZERO);
+        }
 
         // Send approval transaction
-        let pending_tx = token_contract
-            .approve(addresses::NONFUNGIBLE_POSITION_MANAGER, value)
-            .send()
-            .await?;
+        let pending_tx = token_contract.approve(spender, amount).send().await?;
         let receipt = pending_tx
             .with_required_confirmations(2)
             .get_receipt()
