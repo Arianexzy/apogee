@@ -1,8 +1,20 @@
 use alloy::sol;
+use serde::Deserialize;
 
 sol! {
   #[sol(rpc)]
   interface INonfungiblePositionManager {
+    #[derive(Debug, Deserialize)]
+    event IncreaseLiquidity(uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1);
+
+    #[derive(Debug, Deserialize)]
+    event DecreaseLiquidity(
+       uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1);
+
+    #[derive(Debug, Deserialize)]
+    event Collect(
+      uint256 indexed tokenId, address recipient, uint256 amount0, uint256 amount1);
+
     #[derive(Debug)]
     struct MintParams {
         address token0;
@@ -17,14 +29,6 @@ sol! {
         address recipient;
         uint256 deadline;
     }
-
-    #[derive(Debug)]
-    event DecreaseLiquidity(
-       uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1);
-
-    #[derive(Debug)]
-    event Collect(
-      uint256 indexed tokenId, address recipient, uint256 amount0, uint256 amount1);
 
     function mint(MintParams calldata params)
         external

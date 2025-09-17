@@ -1,10 +1,10 @@
 use crate::api::okx::aggregator::Aggregator;
 use crate::config::{app::AppConfig, chains::base::BaseNetwork};
 use crate::contracts::{
-    INonfungiblePositionManager::MintParams,
-    INonfungiblePositionManager::{Collect, DecreaseLiquidity},
+    INonfungiblePositionManager::{Collect, DecreaseLiquidity, IncreaseLiquidity, MintParams},
     {IERC20, INonfungiblePositionManager, IUniswapV3Pool},
 };
+use crate::dex::base::utils::process_transaction;
 use crate::dex::base::{
     addresses::{self, ETH_ADDRESS, USDC_ADDRESS},
     utils::determine_shitcoin,
@@ -55,6 +55,17 @@ pub struct OpenPositionParams {
     pub amount1_desired: String,
     pub amount0_min: U256,
     pub amount1_min: U256,
+}
+
+#[derive(Debug)]
+pub struct MintResult {
+    pub tx_hash: String,
+    pub token_id: U256,
+    pub liquidity: u128,
+    pub amount0: U256,
+    pub amount1: U256,
+    pub gas_used: u64,
+    pub success: bool,
 }
 
 #[derive(Clone)]
@@ -125,7 +136,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         Ok(())
     }
 
-    pub async fn open_position(&self, params: OpenPositionParams) -> Result<()> {
+    pub async fn open_position(&self, params: OpenPositionParams) -> Result<MintResult> {
         let wallet = self.app.wallet_address;
         let deadline = deadline();
         let decimals_token0 = self.get_decimals(params.token0).await?;
@@ -179,29 +190,38 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         println!("  Amount1 Desired: {}", raw_amount1_desired);
         println!("  Recipient: {}", wallet);
 
-        let approve_token0_tx = self
-            .approve_transfer_to_nfpm(params.token0, params.amount0Desired)
+        self.approve_transfer_to_nfpm(params.token0, params.amount0Desired)
             .await?;
-        println!("Approve Token0 Tx Hash: {}", approve_token0_tx);
-
-        let approve_token1_tx = self
-            .approve_transfer_to_nfpm(params.token1, params.amount1Desired)
+        self.approve_transfer_to_nfpm(params.token1, params.amount1Desired)
             .await?;
-        println!("Approve Token1 Tx Hash: {}", approve_token1_tx);
 
         // TODO: Check if i have enough token with get_token_balance
 
-        let tx = self.nfpm.mint(params).send().await?.get_receipt().await?;
+        let pending_tx = self.nfpm.mint(params).send().await?;
+        let (tx_hash, gas_used, success, log) =
+            process_transaction::<IncreaseLiquidity>(pending_tx).await?;
 
-        // TODO: Decode logs from tx to get the return values from mint()
+        let token_id = log.data.tokenId;
+        let liquidity = log.data.liquidity;
+        let amount0 = log.data.amount0;
+        let amount1 = log.data.amount1;
+
         // TODO: Refund any remaining token values that were not added to the LP
 
         println!(
-            "Position opened successfully: {:?}",
-            tx.inner.transaction_hash
+            "Position Opened Successfully - TX: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
+            tx_hash, amount0, amount1, gas_used, success
         );
 
-        Ok(())
+        Ok(MintResult {
+            tx_hash,
+            token_id,
+            liquidity,
+            amount0,
+            amount1,
+            gas_used,
+            success,
+        })
     }
 
     async fn approve_transfer_to_nfpm(&self, token: Address, amount: U256) -> Result<B256> {
@@ -229,7 +249,9 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             return Err(eyre!("Approval transaction failed"));
         }
 
-        Ok(receipt.inner.transaction_hash)
+        let tx_hash = receipt.inner.transaction_hash;
+        println!("Approve Tx Hash: {}", tx_hash);
+        Ok(tx_hash)
     }
 
     //** REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN.
@@ -284,31 +306,20 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             });
         }
 
-        let deadline = U256::from(chrono::Utc::now().timestamp() + 60); // 1min deadline
         let decrease_params = INonfungiblePositionManager::DecreaseLiquidityParams {
             tokenId: token_id,
             liquidity,
             amount0Min: amount0_min,
             amount1Min: amount1_min,
-            deadline,
+            deadline: deadline(),
         };
 
         let pending_tx = self.nfpm.decreaseLiquidity(decrease_params).send().await?;
-        let receipt = pending_tx
-            .with_required_confirmations(2)
-            .get_receipt()
-            .await?;
+        let (tx_hash, gas_used, success, log) =
+            process_transaction::<DecreaseLiquidity>(pending_tx).await?;
 
-        let success = receipt.inner.inner.status();
-        let tx_hash = format!("{:?}", receipt.inner.transaction_hash);
-        let gas_used = receipt.inner.gas_used;
-
-        let maybe_log = receipt.inner.decoded_log::<DecreaseLiquidity>();
-        let Some(decrease_liquidity_log) = maybe_log else {
-            bail!("Decrease Liquidity log not emitted!")
-        };
-        let amount0 = decrease_liquidity_log.data.amount0;
-        let amount1 = decrease_liquidity_log.data.amount1;
+        let amount0 = log.data.amount0;
+        let amount1 = log.data.amount1;
 
         println!(
             "Decrease liquidity - TX: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
@@ -333,21 +344,10 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         };
 
         let pending_tx = self.nfpm.collect(collect_params).send().await?;
-        let receipt = pending_tx
-            .with_required_confirmations(2)
-            .get_receipt()
-            .await?;
+        let (tx_hash, gas_used, success, log) = process_transaction::<Collect>(pending_tx).await?;
 
-        let success = receipt.inner.inner.status();
-        let tx_hash = format!("{:?}", receipt.inner.transaction_hash);
-        let gas_used = receipt.inner.gas_used;
-
-        let maybe_log = receipt.inner.decoded_log::<Collect>();
-        let Some(collect_log) = maybe_log else {
-            bail!("Collect Fees log not emitted!")
-        };
-        let token0_collected = collect_log.data.amount0;
-        let token1_collected = collect_log.data.amount1;
+        let token0_collected = log.data.amount0;
+        let token1_collected = log.data.amount1;
 
         println!(
             "Collect fees - TX: {}, Token0: {}, Token1: {}, Gas: {}, Success: {}",
