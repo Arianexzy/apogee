@@ -131,9 +131,6 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
 
-            // TODO: Convert the tick to price so i can see where the price is with the tick
-            println!("Current Tick: {}", current_tick);
-
             if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss) {
                 println!("Stop loss triggered. Closing position...");
                 self.pm().close_position(token_id).await?;
@@ -193,7 +190,6 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                 }
             }
 
-            println!("Sleeping for 10 minutes");
             tokio::time::sleep(tokio::time::Duration::from_secs(600)).await;
         }
 

@@ -276,7 +276,14 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         }
 
         let shitcoin = determine_shitcoin(positions.token0, positions.token1);
-        self.swap_all_to_usdc_from(shitcoin).await?;
+        match shitcoin {
+          shitcoin == positions.token0 => {
+            self.swap_all_to_usdc_from(shitcoin, collect_result.token0_collected).await?;
+          }
+          shitcoin == positions.token1 => {
+            self.swap_all_to_usdc_from(shitcoin, collect_result.token1_collected).await?;
+          }
+        };
 
         println!("Burning NFT...");
         self.burn_nft(token_id).await?;
@@ -374,16 +381,10 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             .await?)
     }
 
-    pub async fn swap_all_to_usdc_from(&self, from_token: Address) -> Result<()> {
-        let token_balance = self.get_token_balance(from_token).await?;
-        if token_balance == U256::ZERO {
-            println!("Token balance is zero. No swap needed.");
-            return Ok(());
-        }
+    pub async fn swap_all_to_usdc_from(&self, from_token: Address, amount: U256) -> Result<()> {
         let to_token = USDC_ADDRESS;
-
         Ok(self
-            .execute_swap(from_token, to_token, token_balance)
+            .execute_swap(from_token, to_token, amount)
             .await?)
     }
 
