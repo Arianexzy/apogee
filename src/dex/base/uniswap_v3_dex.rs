@@ -182,7 +182,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                         deadline: deadline(),
                     };
 
-                    self.pm().rebalance_position(params);
+                    self.pm().rebalance_position(params).await?;
                     rebalance_trigger_tick = tick_upper;
                     stop_loss = tick_lower;
                 } else {
