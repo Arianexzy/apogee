@@ -1,4 +1,4 @@
-use alloy::primitives::aliases::I24;
+use alloy::primitives::{U256, aliases::I24};
 use eyre::Result;
 
 /// Convert a human-readable price into a valid Uniswap v3 tick
@@ -15,9 +15,13 @@ pub fn price_to_tick(
     // Convert raw price -> tick (as i32 first)
     let tick: i32 = (price_raw.ln() / 1.0001f64.ln()).floor() as i32;
     let tick_spacing_i32: i32 = tick_spacing.try_into()?;
-    
+
     // Snap tick to nearest valid multiple of tick_spacing
     let snapped = (tick / tick_spacing_i32) * tick_spacing_i32;
 
     Ok(I24::try_from(snapped)?)
 }
+
+// pub fn tick_to_price(tick: I24) -> Result<U256> {
+//     1.0001.exp(tick)
+// }

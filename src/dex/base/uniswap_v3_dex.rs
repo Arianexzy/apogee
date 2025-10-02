@@ -70,10 +70,15 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         self.pm().swap_all_to_usdc_from(from_token).await?;
         Ok(())
     }
-    
-    pub async fn swap_tokens(&self, from_token: Address, to_token: Address, amount: U256) -> Result<()> {
-      self.pm().swap(from_token, to_token, amount).await?;
-      Ok(())
+
+    pub async fn swap_tokens(
+        &self,
+        from_token: Address,
+        to_token: Address,
+        amount: U256,
+    ) -> Result<()> {
+        self.pm().swap(from_token, to_token, amount).await?;
+        Ok(())
     }
 
     pub async fn burn_nft(&self, token_id: U256) -> Result<()> {
@@ -105,7 +110,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         // TODO: Convert the tick to price so i can see where the price stop loss is
         println!("Position setup - Stop loss at tick: {}", stop_loss);
 
-        let mut rebalance_tick =
+        let mut rebalance_trigger_tick =
             determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper);
 
         let mut rebalanced = false;
@@ -137,11 +142,9 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                 break;
             }
 
-            if should_trigger_rebalance(is_shitcoin_token0, current_tick, rebalance_tick) {
+            if should_trigger_rebalance(is_shitcoin_token0, current_tick, rebalance_trigger_tick) {
                 rebalanced = true;
                 println!("Rebalance triggered. Updating position...");
-
-                // TODO: Consider batching the decrease_liquidity, collect and mint calls.
 
                 self.pm()
                     .decrease_liquidity(token_id, liquidity, U256::ZERO, U256::ZERO)
@@ -153,14 +156,17 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                     // TODO: I need to verify that this will always result in a valid tick
                     tick_upper = tick_lower + tick_width_snapped;
 
-                    // TODO: If shitcoin is token0, then amount1 should be all I need. But the problem is I think its already in wei or if it is USDC, the decimals will be different. Since shitcoin is token0, all the amount we need will be in amount1. Amount0 should be zero or close to it since at this point of the rebalancing we should be in all of token1. So if I knew for sure the returned amount1 amount was in wei and had 18 decimals like an erc20, I would have just tried to divide the amount1 by 2 and use that as the desired amounts for amount0_desired and amount1_desired...but I'm not sure.
+                    let token1_amount = collect_results.token1_collected;
 
-                    let amount_desired = collect_results.token1_collected / U256::from(2);
+                    // Swap half back into shitcoin
+                    let amount_to_swap = token1_amount / U256::from(2);
+                    self.pm().swap(token1, token0, amount_to_swap).await?;
 
-                    // TODO: I need to swap back into the shitcoin
+                    // I may need to wait for the swap to update on-chain but not sure
+                    tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 
-                    let wallet = self.app.wallet_address;
-                    let deadline = deadline();
+                    let token0_balance = self.pm().get_token_balance(token0).await?;
+                    let token1_balance = self.pm().get_token_balance(token1).await?;
 
                     let params = MintParams {
                         token0,
@@ -168,15 +174,17 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                         fee,
                         tickLower: tick_lower,
                         tickUpper: tick_upper,
-                        amount0Desired: raw_amount0_desired,
-                        amount1Desired: raw_amount1_desired,
+                        amount0Desired: token0_balance,
+                        amount1Desired: token1_balance,
                         amount0Min: U256::ZERO,
                         amount1Min: U256::ZERO,
-                        recipient: wallet,
-                        deadline: deadline,
+                        recipient: self.app.wallet_address,
+                        deadline: deadline(),
                     };
 
-                    self.pm().open_position(params);
+                    self.pm().rebalance_position(params);
+                    rebalance_trigger_tick = tick_upper;
+                    stop_loss = tick_lower;
                 } else {
                     // TODO: Replace this with rebalancing with open_position logic
                     self.pm().update_trailing_stop_loss(
@@ -190,7 +198,8 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                 }
             }
 
-            tokio::time::sleep(tokio::time::Duration::from_secs(600)).await;
+            // Sleep for X minutes
+            tokio::time::sleep(tokio::time::Duration::from_secs(120)).await;
         }
 
         Ok(())

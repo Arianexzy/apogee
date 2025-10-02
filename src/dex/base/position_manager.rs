@@ -110,7 +110,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         Ok(token_contract.decimals().call().await?)
     }
 
-    async fn get_token_balance(&self, token: Address) -> Result<U256> {
+    pub async fn get_token_balance(&self, token: Address) -> Result<U256> {
         let token_contract: IERC20::IERC20Instance<_, Optimism> =
             IERC20::new(token, &self.provider);
         Ok(token_contract
@@ -224,6 +224,47 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         })
     }
 
+    pub async fn rebalance_position(&self, params: MintParams) -> Result<MintResult> {
+        println!("Opening position with params:");
+        println!("  Token0: {}", params.token0);
+        println!("  Token1: {}", params.token1);
+        println!("  Tick Range: {} to {}", params.tickLower, params.tickUpper);
+        println!("  Amount0 Desired: {}", params.amount0Desired);
+        println!("  Amount1 Desired: {}", params.amount1Desired);
+
+        self.approve_transfer_to_nfpm(params.token0, params.amount0Desired)
+            .await?;
+        self.approve_transfer_to_nfpm(params.token1, params.amount1Desired)
+            .await?;
+
+        // I may need to wait for the approval to update on-chain but not sure
+        tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+
+        let pending_tx = self.nfpm.mint(params).send().await?;
+        let (tx_hash, gas_used, success, log) =
+            process_transaction::<IncreaseLiquidity>(pending_tx).await?;
+
+        let token_id = log.data.tokenId;
+        let liquidity = log.data.liquidity;
+        let amount0 = log.data.amount0;
+        let amount1 = log.data.amount1;
+
+        println!(
+            "Position Rebalanced Successfully - TX: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
+            tx_hash, amount0, amount1, gas_used, success
+        );
+
+        Ok(MintResult {
+            tx_hash,
+            token_id,
+            liquidity,
+            amount0,
+            amount1,
+            gas_used,
+            success,
+        })
+    }
+
     async fn approve_transfer_to_nfpm(&self, token: Address, amount: U256) -> Result<B256> {
         println!("Approving tokens...");
 
@@ -275,15 +316,22 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             return Err(eyre!("Failed to collect fees: {}", collect_result.tx_hash));
         }
 
+        // Determine shitcoin and swap for USDC
+        // TODO: I think I need to consider swapping back to WETH if I am using WETH as the stable
         let shitcoin = determine_shitcoin(positions.token0, positions.token1);
-        match shitcoin {
-          shitcoin == positions.token0 => {
-            self.swap_all_to_usdc_from(shitcoin, collect_result.token0_collected).await?;
-          }
-          shitcoin == positions.token1 => {
-            self.swap_all_to_usdc_from(shitcoin, collect_result.token1_collected).await?;
-          }
+        let (token_to_swap, amount_to_swap) = if shitcoin == positions.token0 {
+            (shitcoin, collect_result.token0_collected)
+        } else if shitcoin == positions.token1 {
+            (shitcoin, collect_result.token1_collected)
+        } else {
+            bail!(
+                "Shitcoin determination failed: {} is not token0 ({}) or token1 ({})",
+                shitcoin,
+                positions.token0,
+                positions.token1
+            );
         };
+        self.swap_all_to_usdc_from(token_to_swap);
 
         println!("Burning NFT...");
         self.burn_nft(token_id).await?;
@@ -381,10 +429,11 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             .await?)
     }
 
-    pub async fn swap_all_to_usdc_from(&self, from_token: Address, amount: U256) -> Result<()> {
+    pub async fn swap_all_to_usdc_from(&self, from_token: Address) -> Result<()> {
         let to_token = USDC_ADDRESS;
+        let from_token_balance = self.get_token_balance(from_token).await?;
         Ok(self
-            .execute_swap(from_token, to_token, amount)
+            .execute_swap(from_token, to_token, from_token_balance)
             .await?)
     }
 
@@ -395,7 +444,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         to_token: Address,
         token_amount: U256,
     ) -> Result<()> {
-        // TODO: Consider moving this somwhere so its not OKX is not initialized many times
+        // TODO: Consider moving this somwhere so OKX is not initialized many times
         let network = BaseNetwork::from_env();
         let okx_aggregator = Aggregator::new(
             network.http_rpc_url.to_string(),

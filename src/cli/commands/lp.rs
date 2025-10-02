@@ -40,7 +40,7 @@ pub enum LPCommands {
         token1: Address,
         #[arg(long, help = "Uniswap V3 pool contract address")]
         pool_address: Address,
-        #[arg(long, help = "Uniswap V3 pool contract address")]
+        #[arg(long, help = "Lower price boundary that will be converted to the lower tick")]
         price_lower: f64,
         #[arg(
             long,
@@ -85,7 +85,7 @@ impl LPCommands {
             }
 
             LPCommands::SwapAllForUSDC { from_token } => {
-                controller.swap_all_to_usdc_from(from_token).await?;
+                controller.swap_token_for_usdc(from_token).await?;
             }
 
             LPCommands::SwapTokens {
