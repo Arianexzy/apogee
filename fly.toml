@@ -18,3 +18,7 @@ primary_region = "sin"
 [[files]]
   guest_path = "/app/keystore/apogee.json"
   secret_name = "KEYSTORE_JSON"
+
+[[restart]]
+  policy = "never"
+  processes = ["app"]
