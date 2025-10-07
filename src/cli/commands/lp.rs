@@ -40,7 +40,10 @@ pub enum LPCommands {
         token1: Address,
         #[arg(long, help = "Uniswap V3 pool contract address")]
         pool_address: Address,
-        #[arg(long, help = "Lower price boundary that will be converted to the lower tick")]
+        #[arg(
+            long,
+            help = "Lower price boundary that will be converted to the lower tick"
+        )]
         price_lower: f64,
         #[arg(
             long,
@@ -78,7 +81,7 @@ impl LPCommands {
             LPCommands::Rebalancer {
                 pool_address,
                 token_id,
-            } => controller.rebalancer(pool_address, token_id).await?,
+            } => controller.rebalancer_v1(pool_address, token_id).await?,
 
             LPCommands::ClosePosition { token_id } => {
                 controller.close_position(token_id).await?;
