@@ -23,6 +23,11 @@ where
     let success = receipt.inner.inner.status();
     let tx_hash = format!("{:?}", receipt.inner.transaction_hash);
     let gas_used = receipt.inner.gas_used;
+    println!("Tx Hash: {} (Success: {})", tx_hash, success);
+
+    if !success {
+        return Err(eyre!("Transaction reverted with gas used: {}", gas_used));
+    }
 
     let maybe_log = receipt.inner.decoded_log::<T>();
     let event_name = type_name::<T>().split("::").last().unwrap_or("Unknown");

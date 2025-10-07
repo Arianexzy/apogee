@@ -9,6 +9,17 @@ mod utils;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    config::load_env();
-    cli::run().await
+    eprintln!("App starting at {}", chrono::Utc::now());
+
+    if let Err(e) = config::load_env() {
+        eprintln!("Failed to load env: {:?}", e);
+        return Err(e);
+    }
+
+    if let Err(e) = cli::run().await {
+        eprintln!("CLI error: {:?}", e);
+        return Err(e);
+    }
+
+    Ok(())
 }

@@ -14,6 +14,7 @@ pub struct AppConfig {
 
 impl AppConfig {
     pub fn new() -> Result<Self> {
+        println!("Loading config...");
         let wallet_address = Self::get_wallet_address()?;
         let signer = Self::load_signer()?;
         let slippage = Self::get_slippage();

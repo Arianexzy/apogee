@@ -5,7 +5,8 @@ sol! {
   #[sol(rpc)]
   interface INonfungiblePositionManager {
     #[derive(Debug, Deserialize)]
-    event IncreaseLiquidity(uint256 tokenId, uint128 liquidity, uint256 amount0, uint256 amount1);
+    event IncreaseLiquidity(
+      uint256 indexed tokenId, uint128 liquidity, uint256 amount0, uint256 amount1);
 
     #[derive(Debug, Deserialize)]
     event DecreaseLiquidity(

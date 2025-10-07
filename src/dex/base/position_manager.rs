@@ -95,13 +95,14 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         Ok(IUniswapV3Pool::new(pool_address, &self.provider))
     }
 
-    pub async fn get_position(&self, token_id: U256) -> Result<(Address, Address, I24, I24)> {
+    pub async fn get_position(&self, token_id: U256) -> Result<(Address, Address, I24, I24, u128)> {
         let position = self.nfpm.positions(token_id).call().await?;
         Ok((
             position.token0,
             position.token1,
             position.tickLower,
             position.tickUpper,
+            position.liquidity,
         ))
     }
 
@@ -279,6 +280,8 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             return Ok(B256::ZERO);
         }
 
+        tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+
         // Send approval transaction
         let pending_tx = token_contract.approve(spender, amount).send().await?;
         let receipt = pending_tx
@@ -319,7 +322,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         // Determine shitcoin and swap for USDC
         // TODO: I think I need to consider swapping back to WETH if I am using WETH as the stable
         let shitcoin = determine_shitcoin(positions.token0, positions.token1);
-        let (token_to_swap, amount_to_swap) = if shitcoin == positions.token0 {
+        let (token_to_swap, _amount_to_swap) = if shitcoin == positions.token0 {
             (shitcoin, collect_result.token0_collected)
         } else if shitcoin == positions.token1 {
             (shitcoin, collect_result.token1_collected)
@@ -331,7 +334,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
                 positions.token1
             );
         };
-        self.swap_all_to_usdc_from(token_to_swap);
+        self.swap_all_to_usdc_from(token_to_swap).await?;
 
         println!("Burning NFT...");
         self.burn_nft(token_id).await?;
@@ -350,6 +353,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         amount0_min: U256,
         amount1_min: U256,
     ) -> Result<DecreaseLiquidityResult> {
+        println!("Decreasing liquidity...");
         if liquidity == 0 {
             println!("No liquidity to withdraw");
             return Ok(DecreaseLiquidityResult {
@@ -391,6 +395,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
     }
 
     pub async fn collect(&self, token_id: U256) -> Result<CollectFeesResult> {
+        println!("Collecting...");
         let collect_params = INonfungiblePositionManager::CollectParams {
             tokenId: token_id,
             recipient: self.app.wallet_address,
@@ -398,7 +403,9 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             amount1Max: u128::MAX.into(),
         };
 
-        let pending_tx = self.nfpm.collect(collect_params).send().await?;
+        let prepare_tx = self.nfpm.collect(collect_params);
+        let gas_limit = prepare_tx.estimate_gas().await?;
+        let pending_tx = prepare_tx.gas(gas_limit * 2).send().await?;
         let (tx_hash, gas_used, success, log) = process_transaction::<Collect>(pending_tx).await?;
 
         let token0_collected = log.data.amount0;

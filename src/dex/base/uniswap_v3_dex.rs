@@ -116,6 +116,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             if should_trigger_rebalance(is_shitcoin_token0, current_tick, profit_taker) {
                 println!("Profit taker triggered. Closing position...");
                 self.pm().close_position(token_id).await?;
+                break;
             }
 
             // Sleep for X minutes
