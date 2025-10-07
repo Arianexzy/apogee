@@ -86,15 +86,53 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         Ok(())
     }
 
-    pub async fn rebalancer(&self, pool_address: Address, token_id: U256) -> Result<()> {
+    pub async fn rebalancer_v1(&self, pool_address: Address, token_id: U256) -> Result<()> {
+        println!("Getting pool contract and position data...");
+        let pool_contract = self.pm().get_pool_contract(pool_address).await?;
+
+        let (token0, _token1, tick_lower, tick_upper, _liquidity) =
+            self.pm().get_position(token_id).await?;
+
+        let is_shitcoin_token0 = !STABLE_COINS.contains(&token0);
+
+        let stop_loss = determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper);
+        let profit_taker = determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper);
+
+        // TODO: Convert the tick to price so i can see where the price stop loss is
+        println!("Position setup - Profit Taker at tick: {}", profit_taker);
+        println!("Position setup - Stop loss at tick: {}", stop_loss);
+
+        println!("Starting rebalancer loop...");
+        loop {
+            let slot0 = pool_contract.slot0().call().await?;
+            let current_tick = slot0.tick;
+
+            if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss) {
+                println!("Stop loss triggered. Closing position...");
+                self.pm().close_position(token_id).await?;
+                break;
+            }
+
+            if should_trigger_rebalance(is_shitcoin_token0, current_tick, profit_taker) {
+                println!("Profit taker triggered. Closing position...");
+                self.pm().close_position(token_id).await?;
+            }
+
+            // Sleep for X minutes
+            // TODO: Change this to be longer, maybe 5 mins, when going to production
+            tokio::time::sleep(tokio::time::Duration::from_secs(120)).await;
+        }
+
+        Ok(())
+    }
+
+    pub async fn rebalancer_v2(&self, pool_address: Address, token_id: U256) -> Result<()> {
+        println!("Getting pool contract and position data...");
         let pool_contract = self.pm().get_pool_contract(pool_address).await?;
         let tick_spacing = pool_contract.tickSpacing().call().await?;
         let fee = pool_contract.fee().call().await?;
 
-        let positions = self.pm().nfpm.positions(token_id).call().await?;
-        let mut liquidity = positions.liquidity;
-
-        let (token0, token1, mut tick_lower, mut tick_upper) =
+        let (token0, token1, mut tick_lower, mut tick_upper, mut liquidity) =
             self.pm().get_position(token_id).await?;
 
         let mut tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
@@ -115,10 +153,12 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
 
         let mut rebalanced = false;
 
+        println!("Starting rebalancer loop...");
         loop {
             // Update all the variables if a rebalance occurred
             if rebalanced {
-                (_, _, tick_lower, tick_upper) = self.pm().get_position(token_id).await?;
+                (_, _, tick_lower, tick_upper, liquidity) =
+                    self.pm().get_position(token_id).await?;
 
                 // Snap the mid tick within a valid tick spacing. Otherwise, its an invalid tick
                 tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
@@ -126,9 +166,6 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
 
                 tick_width = tick_upper - tick_lower;
                 tick_width_snapped = tick_width - (tick_width % tick_spacing);
-
-                let positions = self.pm().nfpm.positions(token_id).call().await?;
-                liquidity = positions.liquidity;
 
                 rebalanced = false;
             }
@@ -151,6 +188,8 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                     .await?;
                 let collect_results = self.pm().collect(token_id).await?;
 
+                tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+
                 if is_shitcoin_token0 {
                     tick_lower = tick_mid_snapped;
                     // TODO: I need to verify that this will always result in a valid tick
@@ -163,7 +202,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                     self.pm().swap(token1, token0, amount_to_swap).await?;
 
                     // I may need to wait for the swap to update on-chain but not sure
-                    tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+                    tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
 
                     let token0_balance = self.pm().get_token_balance(token0).await?;
                     let token1_balance = self.pm().get_token_balance(token1).await?;
@@ -199,6 +238,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             }
 
             // Sleep for X minutes
+            // TODO: Change this to be longer, maybe 5 mins, when going to production
             tokio::time::sleep(tokio::time::Duration::from_secs(120)).await;
         }
 
