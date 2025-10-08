@@ -20,7 +20,7 @@ deploy: build-image
 		echo "Example: make deploy token_id=3883340 pool_address=0x9144A6e8ad6f56db96daC444eB173831660Ba3e5 machine_name=usdc-weth"; \
 		exit 1; \
 	fi
-	fly machine run -a apogee --name $(machine_name) $(IMAGE_NAME) --file-secret /app/keystore/apogee.json=KEYSTORE_JSON -- lp rebalancer --token-id $(token_id) --pool-address $(pool_address)
+	fly machine run -a apogee --restart no --name $(machine_name) $(IMAGE_NAME) --file-secret /app/keystore/apogee.json=KEYSTORE_JSON -- lp rebalancer --token-id $(token_id) --pool-address $(pool_address)
 
 set-keystore-env-var:
 	fly secrets set KEYSTORE_JSON="$(cat keystore/apogee.json | base64 -w 0)" -a apogee
