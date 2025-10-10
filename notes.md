@@ -17,12 +17,6 @@ Pool filtering:
 - Composite Score. It be nice to have some metric that scores the value of the pool like Elon has the idiot index.
   - For example, Score = (Fees/TVL_daily × 0.6) + (Volume/TVL × 0.3) + (Age factor × 0.1)
 
-WETH/TAIRO:
-Original Investment: $9.78
-Token ID: 3886848 
-Pool Address: 0xdA6cD43693fB69f6048FeE311347407506F9D196
-
-
 REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN. 
 
 
@@ -36,3 +30,9 @@ kss@KSS ~/c/apogee (main)> fly secrets set KEYSTORE_JSON="$(cat keystore/apogee.
 // Docker command
 docker build -t registry.fly.io/apogee:v$(date +%Y%m%d_%H%M%S) .
 
+
+Grippy/Weth: $29.98
+Weth/Openx: $21.50
+Weth/Pred: $11.78
+Usdc/Wlth: $21.82
+usdc/cypr: $31.93

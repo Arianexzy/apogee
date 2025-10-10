@@ -86,6 +86,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         Ok(())
     }
 
+    /// Simmple rebalancer that just closes the position when price is out of the tick range
     pub async fn rebalancer_v1(&self, pool_address: Address, token_id: U256) -> Result<()> {
         println!("Getting pool contract and position data...");
         let pool_contract = self.pm().get_pool_contract(pool_address).await?;
@@ -99,10 +100,11 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let profit_taker = determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper);
 
         // TODO: Convert the tick to price so i can see where the price stop loss is
-        println!("Position setup - Profit Taker at tick: {}", profit_taker);
-        println!("Position setup - Stop loss at tick: {}", stop_loss);
+        println!(
+            "Position setup - Profit Taker at tick: {}, Stop Loss at tick: {} --- Starting rebalancer loop...",
+            profit_taker, stop_loss
+        );
 
-        println!("Starting rebalancer loop...");
         loop {
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
@@ -184,6 +186,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                 rebalanced = true;
                 println!("Rebalance triggered. Updating position...");
 
+                // TODO: Need to add error handling in case there is no liquidity to decrease. This will most likely happen on fly.io machine restarts but I need to add in logic to handle restarts anyways
                 self.pm()
                     .decrease_liquidity(token_id, liquidity, U256::ZERO, U256::ZERO)
                     .await?;

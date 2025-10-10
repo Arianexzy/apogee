@@ -32,3 +32,11 @@ logs:
 	exit 1; \
 	fi
 	fly logs -i $(machine)
+
+console:
+	@if [ -z "$(machine)" ]; then \
+	echo "Error: Must provide machine number"; \
+	echo "Usage: make logs machine=<value>"; \
+	exit 1; \
+	fi
+	fly ssh console -a apogee --machine $(machine)

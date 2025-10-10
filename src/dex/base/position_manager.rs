@@ -198,6 +198,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
 
         // TODO: Check if i have enough token with get_token_balance
 
+        println!("Minting NFT...");
         let pending_tx = self.nfpm.mint(params).send().await?;
         let (tx_hash, gas_used, success, log) =
             process_transaction::<IncreaseLiquidity>(pending_tx).await?;
@@ -210,8 +211,8 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         // TODO: Refund any remaining token values that were not added to the LP
 
         println!(
-            "Position Opened Successfully - TX: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
-            tx_hash, amount0, amount1, gas_used, success
+            "Position Opened Successfully - TX: {}, Token ID: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
+            tx_hash, token_id, amount0, amount1, gas_used, success
         );
 
         Ok(MintResult {
@@ -314,6 +315,8 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             ));
         }
 
+        tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+
         let collect_result = self.collect(token_id).await?;
         if !collect_result.success {
             return Err(eyre!("Failed to collect fees: {}", collect_result.tx_hash));
@@ -335,6 +338,8 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             );
         };
         self.swap_all_to_usdc_from(token_to_swap).await?;
+
+        tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 
         println!("Burning NFT...");
         self.burn_nft(token_id).await?;
@@ -373,7 +378,9 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             deadline: deadline(),
         };
 
-        let pending_tx = self.nfpm.decreaseLiquidity(decrease_params).send().await?;
+        let prepare_tx = self.nfpm.decreaseLiquidity(decrease_params);
+        let gas_limit = prepare_tx.estimate_gas().await?;
+        let pending_tx = prepare_tx.gas(gas_limit * 2).send().await?;
         let (tx_hash, gas_used, success, log) =
             process_transaction::<DecreaseLiquidity>(pending_tx).await?;
 
@@ -403,9 +410,13 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             amount1Max: u128::MAX.into(),
         };
 
-        let prepare_tx = self.nfpm.collect(collect_params);
-        let gas_limit = prepare_tx.estimate_gas().await?;
-        let pending_tx = prepare_tx.gas(gas_limit * 2).send().await?;
+        let gas_limit = 300_000;
+        let pending_tx = self
+            .nfpm
+            .collect(collect_params)
+            .gas(gas_limit)
+            .send()
+            .await?;
         let (tx_hash, gas_used, success, log) = process_transaction::<Collect>(pending_tx).await?;
 
         let token0_collected = log.data.amount0;
