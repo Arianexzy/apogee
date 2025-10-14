@@ -31,8 +31,9 @@ kss@KSS ~/c/apogee (main)> fly secrets set KEYSTORE_JSON="$(cat keystore/apogee.
 docker build -t registry.fly.io/apogee:v$(date +%Y%m%d_%H%M%S) .
 
 
+Hydx/Usdc: $28.78
 Grippy/Weth: $29.98
 Weth/Openx: $21.50
-Weth/Pred: $11.78
-Usdc/Wlth: $21.82
-usdc/cypr: $31.93
+Weth/Pred: $25.40
+usdc/cypr: $31.93 -> $34.34
+Usdc/Wlth: $21.82 -> $21.48

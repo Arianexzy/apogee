@@ -9,20 +9,24 @@ pub enum LPCommands {
         #[arg(long)]
         pool_address: Address,
     },
+
     Rebalancer {
         #[arg(long)]
         token_id: U256,
         #[arg(long)]
         pool_address: Address,
     },
+
     ClosePosition {
         #[arg(long)]
         token_id: U256,
     },
+
     SwapAllForUSDC {
         #[arg(long, help = "This will swap all of the given token for USDC")]
         from_token: Address,
     },
+
     Swap {
         #[arg(long)]
         from_token: Address,
@@ -31,10 +35,12 @@ pub enum LPCommands {
         #[arg(long)]
         amount: U256,
     },
+
     BurnNft {
         #[arg(long)]
         token_id: U256,
     },
+
     OpenPosition {
         #[arg(long, help = "First token address")]
         token0: Address,
@@ -69,6 +75,24 @@ pub enum LPCommands {
         )]
         amount1_min: U256,
     },
+
+    UpdateProfitTaker {
+      #[arg(long)]
+      pool_address: Address,
+      #[arg(long)]
+      token_id: U256,
+      #[arg(long, help = "New profit taker price")]
+      price: f64,
+    },
+
+    UpdateStopLoss {
+      #[arg(long)]
+      pool_address: Address,
+      #[arg(long)]
+      token_id: U256,
+      #[arg(long, help = "New stop loss price")]
+      price: f64,
+    }
 }
 
 impl LPCommands {
@@ -128,6 +152,14 @@ impl LPCommands {
                     amount1_min,
                 };
                 controller.open_position(params).await?;
+            }
+
+            LPCommands::UpdateProfitTaker { pool_address, token_id, price } => {
+              controller.update_profit_taker_tick(pool_address, token_id, price).await?;
+            }
+
+            LPCommands::UpdateStopLoss { pool_address, token_id, price } => {
+              controller.update_stop_loss_tick(pool_address, token_id, price ).await?;
             }
         };
 
