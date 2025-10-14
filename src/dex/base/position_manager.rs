@@ -9,6 +9,7 @@ use crate::dex::base::{
     addresses::{self, ETH_ADDRESS, USDC_ADDRESS},
     utils::determine_shitcoin,
 };
+use crate::utils::tick_math::tick_to_price;
 use crate::utils::{helpers::deadline, tick_math::price_to_tick};
 use alloy::{
     primitives::{
@@ -20,6 +21,7 @@ use alloy::{
 use eyre::{Result, bail, eyre};
 use op_alloy_network::Optimism;
 use std::sync::Arc;
+use tokio::sync::Mutex;
 
 type NfpmInstance<P> =
     INonfungiblePositionManager::INonfungiblePositionManagerInstance<Arc<P>, Optimism>;
@@ -68,11 +70,18 @@ pub struct MintResult {
     pub success: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct RebalanceConfig {
+    pub profit_taker_tick: I24,
+    pub stop_loss_tick: I24,
+}
+
 #[derive(Clone)]
 pub struct PositionManager<P> {
     app: AppConfig,
     pub nfpm: NfpmInstance<P>,
     pub provider: Arc<P>,
+    pub rebalance_config: Arc<Mutex<Option<RebalanceConfig>>>,
 }
 
 impl<P: Provider<Optimism>> PositionManager<P> {
@@ -85,6 +94,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             app,
             nfpm,
             provider,
+            rebalance_config: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -339,7 +349,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         };
         self.swap_all_to_usdc_from(token_to_swap).await?;
 
-        tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+        tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
 
         println!("Burning NFT...");
         self.burn_nft(token_id).await?;
@@ -497,27 +507,51 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         Ok(true)
     }
 
-    pub fn update_trailing_stop_loss(
+    pub async fn update_profit_taker_tick(
         &self,
-        is_shitcoin_token0: bool,
-        current_tick: I24,
-        stop_loss: &mut I24,
-        tick_lower: I24,
-        tick_upper: I24,
-        tick_mid: I24,
-    ) {
-        if is_shitcoin_token0 {
-            // Move stop loss up
-            if current_tick >= tick_upper && tick_mid > *stop_loss {
-                *stop_loss = tick_mid;
-                println!("Updated stop loss to: {stop_loss}");
-            }
-        } else {
-            // Move stop loss down
-            if current_tick <= tick_lower && tick_mid < *stop_loss {
-                *stop_loss = tick_mid;
-                println!("Updated stop loss to: {stop_loss}");
-            }
-        }
+        pool_address: Address,
+        token_id: U256,
+        new_price: f64,
+    ) -> Result<()> {
+        let mut cfg = self.rebalance_config.lock().await;
+        let config = cfg
+            .as_mut()
+            .ok_or_else(|| eyre!("No active rebalancer config"))?;
+
+        let (token0, token1, _, _, _) = self.get_position(token_id).await?;
+        let decimals0 = self.get_decimals(token0).await?;
+        let decimals1 = self.get_decimals(token1).await?;
+        let pool_contract = self.get_pool_contract(pool_address).await?;
+        let tick_spacing = pool_contract.tickSpacing().call().await?;
+
+        config.profit_taker_tick = price_to_tick(new_price, decimals0, decimals1, tick_spacing)?;
+        println!("Updated profit taker tick to: {}", config.profit_taker_tick);
+        println!(
+            "Profit taker price: {:?}",
+            tick_to_price(config.profit_taker_tick)
+        );
+        Ok(())
+    }
+
+    pub async fn update_stop_loss_tick(
+        &self,
+        pool_address: Address,
+        token_id: U256,
+        new_price: f64,
+    ) -> Result<()> {
+        let mut cfg = self.rebalance_config.lock().await;
+        let config = cfg
+            .as_mut()
+            .ok_or_else(|| eyre::eyre!("No active rebalancer config"))?;
+
+        let (token0, token1, _, _, _) = self.get_position(token_id).await?;
+        let decimals0 = self.get_decimals(token0).await?;
+        let decimals1 = self.get_decimals(token1).await?;
+        let pool_contract = self.get_pool_contract(pool_address).await?;
+        let tick_spacing = pool_contract.tickSpacing().call().await?;
+
+        config.stop_loss_tick = price_to_tick(new_price, decimals0, decimals1, tick_spacing)?;
+        println!("Updated stop loss tick to: {}", config.stop_loss_tick);
+        Ok(())
     }
 }

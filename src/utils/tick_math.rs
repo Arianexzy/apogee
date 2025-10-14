@@ -22,6 +22,8 @@ pub fn price_to_tick(
     Ok(I24::try_from(snapped)?)
 }
 
-// pub fn tick_to_price(tick: I24) -> Result<U256> {
-//     1.0001.exp(tick)
-// }
+pub fn tick_to_price(tick: I24) -> Result<f64> {
+    let tick_i32: i32 = tick.try_into()?;
+    let price = 1.0001_f64.powi(tick_i32);
+    Ok(price)
+}

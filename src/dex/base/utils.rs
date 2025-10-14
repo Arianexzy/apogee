@@ -83,3 +83,26 @@ pub fn should_trigger_rebalance(
         current_tick <= rebalance_tick
     }
 }
+
+pub fn update_trailing_stop_loss(
+    is_shitcoin_token0: bool,
+    current_tick: I24,
+    stop_loss: &mut I24,
+    tick_lower: I24,
+    tick_upper: I24,
+    tick_mid: I24,
+) {
+    if is_shitcoin_token0 {
+        // Move stop loss up
+        if current_tick >= tick_upper && tick_mid > *stop_loss {
+            *stop_loss = tick_mid;
+            println!("Updated stop loss to: {stop_loss}");
+        }
+    } else {
+        // Move stop loss down
+        if current_tick <= tick_lower && tick_mid < *stop_loss {
+            *stop_loss = tick_mid;
+            println!("Updated stop loss to: {stop_loss}");
+        }
+    }
+}

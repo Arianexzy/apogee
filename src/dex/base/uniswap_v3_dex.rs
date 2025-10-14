@@ -1,11 +1,13 @@
 use crate::config::{app::AppConfig, chains::base::BaseNetwork};
 use crate::contracts::INonfungiblePositionManager::MintParams;
+use crate::dex::base::position_manager::RebalanceConfig;
 use crate::dex::base::{
     addresses::STABLE_COINS,
     position_manager::{OpenPositionParams, PositionManager},
     utils::*,
 };
 use crate::utils::helpers::deadline;
+use crate::utils::tick_math::tick_to_price;
 use alloy::{
     primitives::aliases::I24,
     primitives::{Address, U256},
@@ -17,7 +19,7 @@ use std::sync::Arc;
 
 pub struct UniV3Controller<P> {
     network: BaseNetwork,
-    pub app: AppConfig,
+    pub app: AppConfig, // TODO: Consider deleting this. Not sure I need that here
     position_manager: Option<PositionManager<P>>,
 }
 
@@ -86,6 +88,30 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         Ok(())
     }
 
+    pub async fn update_profit_taker_tick(
+        &self,
+        pool_address: Address,
+        token_id: U256,
+        price: f64,
+    ) -> Result<()> {
+        self.pm()
+            .update_profit_taker_tick(pool_address, token_id, price)
+            .await?;
+        Ok(())
+    }
+
+    pub async fn update_stop_loss_tick(
+        &self,
+        pool_address: Address,
+        token_id: U256,
+        price: f64,
+    ) -> Result<()> {
+        self.pm()
+            .update_stop_loss_tick(pool_address, token_id, price)
+            .await?;
+        Ok(())
+    }
+
     /// Simmple rebalancer that just closes the position when price is out of the tick range
     pub async fn rebalancer_v1(&self, pool_address: Address, token_id: U256) -> Result<()> {
         println!("Getting pool contract and position data...");
@@ -96,34 +122,62 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
 
         let is_shitcoin_token0 = !STABLE_COINS.contains(&token0);
 
-        let stop_loss = determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper);
-        let profit_taker = determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper);
+        let stop_loss_tick = determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper);
+        let profit_taker_tick =
+            determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper);
 
-        // TODO: Convert the tick to price so i can see where the price stop loss is
+        let stop_loss_price = tick_to_price(stop_loss_tick)?;
+        let profit_taker_price = tick_to_price(profit_taker_tick)?;
+
+        let config = RebalanceConfig {
+            profit_taker_tick: profit_taker_tick,
+            stop_loss_tick: stop_loss_tick,
+        };
+        {
+            let mut cfg = self.pm().rebalance_config.lock().await;
+            *cfg = Some(config);
+        }
+
         println!(
-            "Position setup - Profit Taker at tick: {}, Stop Loss at tick: {} --- Starting rebalancer loop...",
-            profit_taker, stop_loss
+            "Position setup - Profit Taker: {}, Stop Loss: {} --- Starting rebalancer loop...",
+            profit_taker_price, stop_loss_price
         );
 
         loop {
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
 
-            if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss) {
+            let cfg_guard = self.pm().rebalance_config.lock().await;
+            let (current_profit_tick, current_stop_tick) = if let Some(ref c) = *cfg_guard {
+                (c.profit_taker_tick, c.stop_loss_tick)
+            } else {
+                // Fallback (unlikely though, but safe)
+                (profit_taker_tick, stop_loss_tick)
+            };
+            drop(cfg_guard); // Unlock
+
+            if should_trigger_stop_loss(is_shitcoin_token0, current_tick, current_stop_tick) {
                 println!("Stop loss triggered. Closing position...");
                 self.pm().close_position(token_id).await?;
                 break;
             }
 
-            if should_trigger_rebalance(is_shitcoin_token0, current_tick, profit_taker) {
+            if should_trigger_rebalance(is_shitcoin_token0, current_tick, current_profit_tick) {
                 println!("Profit taker triggered. Closing position...");
                 self.pm().close_position(token_id).await?;
                 break;
             }
 
+            // TODO: Probably add a timer to collect fees and sell them off every 8 hours or so
+
             // Sleep for X minutes
-            // TODO: Change this to be longer, maybe 5 mins, when going to production
-            tokio::time::sleep(tokio::time::Duration::from_secs(120)).await;
+            tokio::time::sleep(tokio::time::Duration::from_secs(300)).await;
+
+            // Clear config on exit
+            {
+                let mut cfg = self.pm().rebalance_config.lock().await;
+                *cfg = None;
+            }
         }
 
         Ok(())
@@ -230,7 +284,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                     stop_loss = tick_lower;
                 } else {
                     // TODO: Replace this with rebalancing with open_position logic
-                    self.pm().update_trailing_stop_loss(
+                    update_trailing_stop_loss(
                         is_shitcoin_token0,
                         current_tick,
                         &mut stop_loss,
