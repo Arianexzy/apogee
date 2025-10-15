@@ -15,6 +15,10 @@ pub enum LPCommands {
         token_id: U256,
         #[arg(long)]
         pool_address: Address,
+        #[arg(long, help = "Optional custom stop loss price (human-readable)")]
+        stop_loss_price: Option<f64>,
+        #[arg(long, help = "Optional custom profit taker price (human-readable)")]
+        profit_taker_price: Option<f64>,
     },
 
     ClosePosition {
@@ -75,24 +79,6 @@ pub enum LPCommands {
         )]
         amount1_min: U256,
     },
-
-    UpdateProfitTaker {
-      #[arg(long)]
-      pool_address: Address,
-      #[arg(long)]
-      token_id: U256,
-      #[arg(long, help = "New profit taker price")]
-      price: f64,
-    },
-
-    UpdateStopLoss {
-      #[arg(long)]
-      pool_address: Address,
-      #[arg(long)]
-      token_id: U256,
-      #[arg(long, help = "New stop loss price")]
-      price: f64,
-    }
 }
 
 impl LPCommands {
@@ -107,7 +93,13 @@ impl LPCommands {
             LPCommands::Rebalancer {
                 pool_address,
                 token_id,
-            } => controller.rebalancer_v1(pool_address, token_id).await?,
+                stop_loss_price,
+                profit_taker_price,
+            } => {
+                controller
+                    .rebalancer_v1(pool_address, token_id, stop_loss_price, profit_taker_price)
+                    .await?
+            }
 
             LPCommands::ClosePosition { token_id } => {
                 controller.close_position(token_id).await?;
@@ -152,14 +144,6 @@ impl LPCommands {
                     amount1_min,
                 };
                 controller.open_position(params).await?;
-            }
-
-            LPCommands::UpdateProfitTaker { pool_address, token_id, price } => {
-              controller.update_profit_taker_tick(pool_address, token_id, price).await?;
-            }
-
-            LPCommands::UpdateStopLoss { pool_address, token_id, price } => {
-              controller.update_stop_loss_tick(pool_address, token_id, price ).await?;
             }
         };
 

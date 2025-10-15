@@ -22,8 +22,12 @@ pub fn price_to_tick(
     Ok(I24::try_from(snapped)?)
 }
 
-pub fn tick_to_price(tick: I24) -> Result<f64> {
+pub fn tick_to_price(tick: I24, decimals_token0: u8, decimals_token1: u8) -> Result<f64> {
     let tick_i32: i32 = tick.try_into()?;
-    let price = 1.0001_f64.powi(tick_i32);
+    let price_raw = 1.0001_f64.powi(tick_i32);
+    
+    // Reverse the decimal adjustment to get human-readable price
+    let exp = (decimals_token0 as i32 - decimals_token1 as i32) as f64;
+    let price = price_raw * 10f64.powf(exp);
     Ok(price)
 }
