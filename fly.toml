@@ -20,5 +20,5 @@ primary_region = "sin"
   secret_name = "KEYSTORE_JSON"
 
 [[restart]]
-  policy = "never"
-  processes = ["app"]
+  policy = "on-failure"
+  retries = 3

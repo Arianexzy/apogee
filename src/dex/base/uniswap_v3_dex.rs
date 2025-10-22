@@ -88,7 +88,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
     }
 
     /// Simmple rebalancer that just closes the position when price is out of the tick range
-    pub async fn rebalancer_v1(
+    pub async fn static_rebalancer(
         &self,
         pool_address: Address,
         token_id: U256,
@@ -126,6 +126,9 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             profit_taker_price, stop_loss_price
         );
 
+        let interval_time = 120;
+        println!("Loop will run every {} seconds", interval_time);
+
         loop {
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
@@ -145,13 +148,13 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             // TODO: Probably add a timer to collect fees and sell them off every 8 hours or so
 
             // Sleep for X minutes
-            tokio::time::sleep(tokio::time::Duration::from_secs(300)).await;
+            tokio::time::sleep(tokio::time::Duration::from_secs(interval_time)).await;
         }
 
         Ok(())
     }
 
-    pub async fn rebalancer_v2(&self, pool_address: Address, token_id: U256) -> Result<()> {
+    pub async fn dynamic_rebalancer(&self, pool_address: Address, token_id: U256) -> Result<()> {
         println!("Getting pool contract and position data...");
         let pool_contract = self.pm().get_pool_contract(pool_address).await?;
         let tick_spacing = pool_contract.tickSpacing().call().await?;

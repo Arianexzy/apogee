@@ -341,8 +341,9 @@ impl<P: Provider<Optimism>> PositionManager<P> {
 
         tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
 
-        println!("Burning NFT...");
-        self.burn_nft(token_id).await?;
+        // Debug: Temporarily disabling this as its got a nonce issue and causes the program to crash and restart a bunch of times
+        // println!("Burning NFT...");
+        // self.burn_nft(token_id).await?;
 
         println!(
             "Position for token ID {} has been successfully closed, liquidated, and burned.",

@@ -97,7 +97,7 @@ impl LPCommands {
                 profit_taker_price,
             } => {
                 controller
-                    .rebalancer_v1(pool_address, token_id, stop_loss_price, profit_taker_price)
+                    .static_rebalancer(pool_address, token_id, stop_loss_price, profit_taker_price)
                     .await?
             }
 
