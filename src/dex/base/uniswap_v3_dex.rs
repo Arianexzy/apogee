@@ -6,7 +6,7 @@ use crate::dex::base::{
     utils::*,
 };
 use crate::utils::helpers::deadline;
-use crate::utils::tick_math::{price_to_tick, tick_to_price};
+use crate::utils::tick_math::{price_to_tick, snap_tick, tick_to_price};
 use alloy::{
     primitives::aliases::I24,
     primitives::{Address, U256},
@@ -163,37 +163,39 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let (token0, token1, mut tick_lower, mut tick_upper, mut liquidity) =
             self.pm().get_position(token_id).await?;
 
+        let decimals0 = self.pm().get_decimals(token0).await?;
+        let decimals1 = self.pm().get_decimals(token1).await?;
+
         let mut tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
-        let mut tick_mid_snapped = tick_mid - (tick_mid % tick_spacing);
+        let mut tick_mid_snapped = snap_tick(tick_mid, tick_spacing)?;
 
         let mut tick_width = tick_upper - tick_lower;
-        let mut tick_width_snapped = tick_width - (tick_width % tick_spacing);
+        let mut tick_width_snapped = snap_tick(tick_width, tick_spacing)?;
 
         let is_shitcoin_token0 = !STABLE_COINS.contains(&token0);
 
-        let mut stop_loss = determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper);
+        let mut stop_loss_tick =
+            determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper);
 
-        // TODO: Convert the tick to price so i can see where the price stop loss is
-        println!("Position setup - Stop loss at tick: {}", stop_loss);
+        let stop_loss_price = tick_to_price(stop_loss_tick, decimals0, decimals1)?;
+        println!("Position setup - Stop loss: {}", stop_loss_price);
 
         let mut rebalance_trigger_tick =
             determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper);
 
         let mut rebalanced = false;
 
-        println!("Starting rebalancer loop...");
         loop {
             // Update all the variables if a rebalance occurred
             if rebalanced {
                 (_, _, tick_lower, tick_upper, liquidity) =
                     self.pm().get_position(token_id).await?;
 
-                // Snap the mid tick within a valid tick spacing. Otherwise, its an invalid tick
                 tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
-                tick_mid_snapped = tick_mid - (tick_mid % tick_spacing);
+                tick_mid_snapped = snap_tick(tick_mid, tick_spacing)?;
 
                 tick_width = tick_upper - tick_lower;
-                tick_width_snapped = tick_width - (tick_width % tick_spacing);
+                tick_width_snapped = snap_tick(tick_width, tick_spacing)?;
 
                 rebalanced = false;
             }
@@ -201,7 +203,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
 
-            if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss) {
+            if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss_tick) {
                 println!("Stop loss triggered. Closing position...");
                 self.pm().close_position(token_id).await?;
                 break;
@@ -219,51 +221,49 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
 
                 tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 
+                tick_lower = tick_mid_snapped;
+                // TODO: I need to verify that this will always result in a valid tick
+                tick_upper = tick_lower + tick_width_snapped;
+
+                let token0_amount = collect_results.token0_collected;
+                let token1_amount = collect_results.token1_collected;
+
+                // Swap half back into shitcoin
                 if is_shitcoin_token0 {
-                    tick_lower = tick_mid_snapped;
-                    // TODO: I need to verify that this will always result in a valid tick
-                    tick_upper = tick_lower + tick_width_snapped;
-
-                    let token1_amount = collect_results.token1_collected;
-
-                    // Swap half back into shitcoin
                     let amount_to_swap = token1_amount / U256::from(2);
                     self.pm().swap(token1, token0, amount_to_swap).await?;
-
-                    // I may need to wait for the swap to update on-chain but not sure
-                    tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
-
-                    let token0_balance = self.pm().get_token_balance(token0).await?;
-                    let token1_balance = self.pm().get_token_balance(token1).await?;
-
-                    let params = MintParams {
-                        token0,
-                        token1,
-                        fee,
-                        tickLower: tick_lower,
-                        tickUpper: tick_upper,
-                        amount0Desired: token0_balance,
-                        amount1Desired: token1_balance,
-                        amount0Min: U256::ZERO,
-                        amount1Min: U256::ZERO,
-                        recipient: self.app.wallet_address,
-                        deadline: deadline(),
-                    };
-
-                    self.pm().rebalance_position(params).await?;
-                    rebalance_trigger_tick = tick_upper;
-                    stop_loss = tick_lower;
                 } else {
-                    // TODO: Replace this with rebalancing with open_position logic
-                    update_trailing_stop_loss(
-                        is_shitcoin_token0,
-                        current_tick,
-                        &mut stop_loss,
-                        tick_lower,
-                        tick_upper,
-                        tick_mid,
-                    );
+                    let amount_to_swap = token0_amount / U256::from(2);
+                    self.pm().swap(token0, token1, amount_to_swap).await?;
                 }
+
+                // I may need to wait for the swap to update on-chain but not sure
+                tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
+
+                let token0_balance = self.pm().get_token_balance(token0).await?;
+                let token1_balance = self.pm().get_token_balance(token1).await?;
+
+                let params = MintParams {
+                    token0,
+                    token1,
+                    fee,
+                    tickLower: tick_lower,
+                    tickUpper: tick_upper,
+                    amount0Desired: token0_balance,
+                    amount1Desired: token1_balance,
+                    amount0Min: U256::ZERO,
+                    amount1Min: U256::ZERO,
+                    recipient: self.app.wallet_address,
+                    deadline: deadline(),
+                };
+
+                self.pm().rebalance_position(params).await?;
+
+                rebalance_trigger_tick = tick_upper;
+                stop_loss_tick = tick_lower;
+
+                let stop_loss_price = tick_to_price(stop_loss_tick, decimals0, decimals1)?;
+                println!("New Stop loss: {}", stop_loss_price);
             }
 
             // Sleep for X minutes
