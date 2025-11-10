@@ -10,7 +10,7 @@ pub enum LPCommands {
         pool_address: Address,
     },
 
-    Rebalancer {
+    StaticRebalancer {
         #[arg(long)]
         token_id: U256,
         #[arg(long)]
@@ -19,6 +19,13 @@ pub enum LPCommands {
         stop_loss_price: Option<f64>,
         #[arg(long, help = "Optional custom profit taker price (human-readable)")]
         profit_taker_price: Option<f64>,
+    },
+
+    DynamicRebalancer {
+        #[arg(long)]
+        token_id: U256,
+        #[arg(long)]
+        pool_address: Address,
     },
 
     ClosePosition {
@@ -90,7 +97,7 @@ impl LPCommands {
                 controller.check_pool_data(pool_address).await?
             }
 
-            LPCommands::Rebalancer {
+            LPCommands::StaticRebalancer {
                 pool_address,
                 token_id,
                 stop_loss_price,
@@ -98,6 +105,15 @@ impl LPCommands {
             } => {
                 controller
                     .static_rebalancer(pool_address, token_id, stop_loss_price, profit_taker_price)
+                    .await?
+            }
+
+            LPCommands::DynamicRebalancer {
+                token_id,
+                pool_address,
+            } => {
+                controller
+                    .dynamic_rebalancer(pool_address, token_id)
                     .await?
             }
 
