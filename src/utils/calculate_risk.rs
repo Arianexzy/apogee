@@ -36,6 +36,31 @@ pub struct PreTradeAnalysis {
     pub upper_price: f64,
 }
 
+/// API for calculating risk
+pub fn calculate_risk(
+    initial_position_size: f64,
+    entry_price: f64,
+    stop_price: f64,
+    upper_price: f64,
+    base_is_token0: bool,
+) -> f64 {
+    let base_is = if base_is_token0 {
+        BaseAsset::Token0
+    } else {
+        BaseAsset::Token1
+    };
+
+    let analysis = risk_calculator(
+        initial_position_size,
+        entry_price,
+        stop_price,
+        upper_price,
+        base_is,
+    );
+
+    analysis.risk_percent
+}
+
 /// Calculates how much is being risked in a given position
 /// Arguments here are priced in USDC, i.e. 1 Shit = 0.5 USDC
 ///
@@ -91,7 +116,7 @@ pub struct PreTradeAnalysis {
 /// );
 /// println!("Will have {:.4} WETH", analysis.final_base_at_stop);
 /// ```
-pub fn calculate_risk(
+fn risk_calculator(
     initial_position_size: f64,
     entry_price: f64,
     stop_price: f64,
@@ -226,4 +251,49 @@ fn calculate_liquidity_base_is_token0(
     sqrt_v3_lower: f64,
     sqrt_v3_upper: f64,
 ) -> f64 {
+    let v3_entry = sqrt_v3_entry * sqrt_v3_entry;
+
+    let token0_per_liquidity = (sqrt_v3_upper - sqrt_v3_entry) / (sqrt_v3_upper * sqrt_v3_entry);
+    let token1_per_liquidity = sqrt_v3_entry - sqrt_v3_lower;
+
+    // Value in token0 (base) terms
+    let value_per_liquidity = token0_per_liquidity + token1_per_liquidity / v3_entry;
+
+    initial_position_size / value_per_liquidity
+}
+
+fn calculate_liquidity_base_is_token1(
+    initial_base: f64,
+    sqrt_v3_entry: f64,
+    sqrt_v3_lower: f64,
+    sqrt_v3_upper: f64,
+) -> f64 {
+    let v3_entry = sqrt_v3_entry * sqrt_v3_entry;
+
+    let token0_per_liquidity = (sqrt_v3_upper - sqrt_v3_entry) / (sqrt_v3_upper * sqrt_v3_entry);
+    let token1_per_liquidity = sqrt_v3_entry - sqrt_v3_lower;
+
+    // Value in token1 (base) terms
+    let value_per_liquidity = token0_per_liquidity * v3_entry + token1_per_liquidity;
+
+    initial_base / value_per_liquidity
+}
+
+fn calculate_token_amounts(
+    liquidity: f64,
+    sqrt_p_lower: f64,
+    sqrt_p_upper: f64,
+    sqrt_p_current: f64,
+) -> (f64, f64) {
+    if sqrt_p_current <= sqrt_p_lower {
+        let token0 = liquidity * (sqrt_p_upper - sqrt_p_lower) / (sqrt_p_upper * sqrt_p_lower);
+        (token0, 0.0)
+    } else if sqrt_p_current >= sqrt_p_upper {
+        let token1 = liquidity * (sqrt_p_upper - sqrt_p_lower);
+        (0.0, token1)
+    } else {
+        let token0 = liquidity * (sqrt_p_upper - sqrt_p_current) / (sqrt_p_upper * sqrt_p_current);
+        let token1 = liquidity * (sqrt_p_current - sqrt_p_lower);
+        (token0, token1)
+    }
 }

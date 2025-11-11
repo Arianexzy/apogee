@@ -1,4 +1,5 @@
 use crate::dex::base::{position_manager::OpenPositionParams, uniswap_v3_dex::UniV3Controller};
+use crate::utils::calculate_risk::*;
 use alloy::primitives::{Address, U256};
 use clap::Subcommand;
 use eyre::Result;
@@ -86,6 +87,19 @@ pub enum LPCommands {
         )]
         amount1_min: U256,
     },
+
+    CalculateRisk {
+        #[arg(long)]
+        initial_size: f64,
+        #[arg(long)]
+        entry_price: f64,
+        #[arg(long)]
+        stop_price: f64,
+        #[arg(long)]
+        upper_price: f64,
+        #[arg(long)]
+        base_is_token0: bool,
+    },
 }
 
 impl LPCommands {
@@ -160,6 +174,23 @@ impl LPCommands {
                     amount1_min,
                 };
                 controller.open_position(params).await?;
+            }
+
+            LPCommands::CalculateRisk {
+                initial_size,
+                entry_price,
+                stop_price,
+                upper_price,
+                base_is_token0,
+            } => {
+                let risk_percent = calculate_risk(
+                    initial_size,
+                    entry_price,
+                    stop_price,
+                    upper_price,
+                    base_is_token0,
+                );
+                println!("Risk Percent: {}", risk_percent);
             }
         };
 
