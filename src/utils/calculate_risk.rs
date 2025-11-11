@@ -43,7 +43,7 @@ pub fn calculate_risk(
     stop_price: f64,
     upper_price: f64,
     base_is_token0: bool,
-) -> f64 {
+) -> PreTradeAnalysis {
     let base_is = if base_is_token0 {
         BaseAsset::Token0
     } else {
@@ -58,7 +58,7 @@ pub fn calculate_risk(
         base_is,
     );
 
-    analysis.risk_percent
+    analysis
 }
 
 /// Calculates how much is being risked in a given position

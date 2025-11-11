@@ -1,4 +1,5 @@
 use crate::dex::base::{position_manager::OpenPositionParams, uniswap_v3_dex::UniV3Controller};
+use crate::utils::calculate_fees::*;
 use crate::utils::calculate_risk::*;
 use alloy::primitives::{Address, U256};
 use clap::Subcommand;
@@ -100,6 +101,8 @@ pub enum LPCommands {
         #[arg(long)]
         base_is_token0: bool,
     },
+
+    CalculateFees {},
 }
 
 impl LPCommands {
@@ -183,15 +186,18 @@ impl LPCommands {
                 upper_price,
                 base_is_token0,
             } => {
-                let risk_percent = calculate_risk(
+                let analysis = calculate_risk(
                     initial_size,
                     entry_price,
                     stop_price,
                     upper_price,
                     base_is_token0,
                 );
-                println!("Risk Percent: {}", risk_percent);
+                println!("Risk Percent: {:.2}%", analysis.risk_percent);
+                println!("Final Amount: ${:.2}", analysis.final_base_at_stop);
             }
+
+            LPCommands::CalculateFees {} => calculate_fees().await?,
         };
 
         Ok(())
