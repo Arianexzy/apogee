@@ -19,7 +19,7 @@ deploy: build-image
 		echo "Usage: make deploy token_id=<value> pool_address=<value> machine_name=<name> [stop_loss_price=<value>] [profit_taker_price=<value>]"; \
 		exit 1; \
 	fi
-	fly machine run -a apogee --restart no --name $(machine_name) $(IMAGE_NAME) --file-secret /app/keystore/apogee.json=KEYSTORE_JSON -- lp rebalancer --token-id $(token_id) --pool-address $(pool_address) $(if $(stop_loss_price),--stop-loss-price $(stop_loss_price)) $(if $(profit_taker_price),--profit-taker-price $(profit_taker_price))
+	fly machine run -a apogee --restart no --name $(machine_name) $(IMAGE_NAME) --file-secret /app/keystore/apogee.json=KEYSTORE_JSON -- lp static-rebalancer --token-id $(token_id) --pool-address $(pool_address) $(if $(stop_loss_price),--stop-loss-price $(stop_loss_price)) $(if $(profit_taker_price),--profit-taker-price $(profit_taker_price)) $(if $(max_duration_mins),--max-duration-mins $(max_duration_mins))
 
 set-keystore-env-var:
 	fly secrets set KEYSTORE_JSON="$(cat keystore/apogee.json | base64 -w 0)" -a apogee

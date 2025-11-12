@@ -42,3 +42,6 @@ hydx/usdc: $40.46 -> $37.60
 
 Weth/Flk: $8.62 -> $8.74
 Weth/Room: $12.00
+
+12/11
+Weth/Sapien: $5.62

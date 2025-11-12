@@ -120,27 +120,28 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper)
         };
 
-        let stop_loss_price = tick_to_price(stop_loss_tick, decimals0, decimals1)?;
-        let profit_taker_price = tick_to_price(profit_taker_tick, decimals0, decimals1)?;
-        println!(
-            "Position setup - Profit Taker: {}, Stop Loss: {} --- Starting rebalancer loop...",
-            profit_taker_price, stop_loss_price
-        );
-
         let interval_time = 120;
-        println!("Loop will run every {} seconds", interval_time);
 
         let entry_time = Instant::now();
-        let max_duration = Duration::from_secs(max_duration_mins * 60);
+        let max_duration_hrs = Duration::from_secs(max_duration_mins * 60);
 
         let tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
         let tick_mid_snapped = snap_tick(tick_mid, tick_spacing)?;
+
+        let stop_loss_price = tick_to_price(stop_loss_tick, decimals0, decimals1)?;
+        let profit_taker_price = tick_to_price(profit_taker_tick, decimals0, decimals1)?;
+        let mid_tick_price = tick_to_price(tick_mid_snapped, decimals0, decimals1)?;
+
+        println!(
+            "Position setup - Profit Taker: {}, Stop Loss: {}, Mid Tick Price: {}, Entry Time: {:?}, Max Duration: {:?} hours --- Starting rebalancer loop...",
+            profit_taker_price, stop_loss_price, mid_tick_price, entry_time, max_duration_hrs
+        );
 
         loop {
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
 
-            if entry_time.elapsed() >= max_duration {
+            if entry_time.elapsed() >= max_duration_hrs {
                 // if price is above entry point, move stop loss up
                 if current_tick >= tick_mid_snapped {
                     stop_loss_tick = tick_mid_snapped;
