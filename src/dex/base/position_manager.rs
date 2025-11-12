@@ -6,7 +6,7 @@ use crate::contracts::{
 };
 use crate::dex::base::utils::process_transaction;
 use crate::dex::base::{
-    addresses::{self, ETH_ADDRESS, USDC_ADDRESS},
+    addresses::{self, ETH_ADDRESS, OWNER_ADDRESS, STABLE_COINS, USDC_ADDRESS},
     utils::determine_shitcoin,
 };
 use crate::utils::{helpers::deadline, tick_math::price_to_tick};
@@ -19,10 +19,22 @@ use alloy::{
 };
 use eyre::{Result, bail, eyre};
 use op_alloy_network::Optimism;
+use serde::Deserialize;
 use std::sync::Arc;
 
 type NfpmInstance<P> =
     INonfungiblePositionManager::INonfungiblePositionManagerInstance<Arc<P>, Optimism>;
+
+#[derive(Debug, Deserialize)]
+struct CoinGeckoResponse {
+    #[serde(flatten)]
+    prices: std::collections::HashMap<String, PriceData>,
+}
+
+#[derive(Debug, Deserialize)]
+struct PriceData {
+    usd: f64,
+}
 
 #[derive(Debug)]
 #[allow(dead_code)]
@@ -496,5 +508,72 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         );
 
         Ok(true)
+    }
+
+    pub async fn calculate_fees(&self, token_id: U256) -> Result<U256> {
+        let collect_params = INonfungiblePositionManager::CollectParams {
+            tokenId: token_id,
+            recipient: OWNER_ADDRESS,
+            amount0Max: u128::MAX,
+            amount1Max: u128::MAX,
+        };
+
+        let result = self.nfpm.collect(collect_params).call().await?;
+
+        let position = self.nfpm.positions(token_id).call().await?;
+
+        // TODO: Need to convert raw amounts to decimal form
+        let decimals_token0 = self.get_decimals(position.token0).await?;
+        let decimals_token1 = self.get_decimals(position.token1).await?;
+
+        let token0_amount = result.amount0 / U256::from(decimals_token0);
+        let token1_amount = result.amount1 / U256::from(decimals_token1);
+
+        // TODO: Need to convert to USD
+        let token0_price = self.get_token_price_usd(position.token0).await?;
+        let token1_price = self.get_token_price_usd(position.token1).await?;
+
+        let token0_usd_value = token0_amount * U256::from(token0_price);
+        let token1_usd_value = token1_amount * U256::from(token1_price);
+
+        let total_fees_usd = token0_usd_value + token1_usd_value;
+
+        // NOT THE RIGHT RETURN VALUE
+        Ok(total_fees_usd)
+    }
+
+    async fn get_token_price_usd(&self, token: Address) -> Result<f64> {
+        if token == USDC_ADDRESS {
+            return Ok(1.0);
+        }
+
+        let token_lower = format!("{:?}", token).to_lowercase();
+
+        // Use CoinGecko API (free tier, no API key needed)
+        let url = format!(
+            "https://api.coingecko.com/api/v3/simple/token_price/base?contract_addresses={}&vs_currencies=usd",
+            token_lower
+        );
+
+        let client = reqwest::Client::new();
+        let response = client
+            .get(&url)
+            .header("User-Agent", "Mozilla/5.0")
+            .send()
+            .await?;
+
+        if !response.status().is_success() {
+            println!("  ⚠️  Could not fetch price for {}, using $0", token);
+            return Ok(0.0);
+        }
+
+        let data: CoinGeckoResponse = response.json().await?;
+
+        if let Some(price_data) = data.prices.get(&token_lower) {
+            Ok(price_data.usd)
+        } else {
+            println!("  ⚠️  Price not found for {}, using $0", token);
+            Ok(0.0)
+        }
     }
 }
