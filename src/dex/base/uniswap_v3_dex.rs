@@ -15,6 +15,7 @@ use alloy::{
 use eyre::Result;
 use op_alloy_network::Optimism;
 use std::sync::Arc;
+use tokio::time::{Duration, Instant};
 
 pub struct UniV3Controller<P> {
     network: BaseNetwork,
@@ -94,6 +95,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         token_id: U256,
         stop_loss_price: Option<f64>,
         profit_taker_price: Option<f64>,
+        max_duration_mins: u64,
     ) -> Result<()> {
         println!("Getting pool contract and position data...");
         let pool_contract = self.pm().get_pool_contract(pool_address).await?;
@@ -106,13 +108,13 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
 
         let is_shitcoin_token0 = !STABLE_COINS.contains(&token0);
 
-        let stop_loss_tick = if let Some(price) = stop_loss_price {
+        let mut stop_loss_tick = if let Some(price) = stop_loss_price {
             price_to_tick(price, decimals0, decimals1, tick_spacing)?
         } else {
             determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper)
         };
 
-        let profit_taker_tick = if let Some(price) = profit_taker_price {
+        let mut profit_taker_tick = if let Some(price) = profit_taker_price {
             price_to_tick(price, decimals0, decimals1, tick_spacing)?
         } else {
             determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper)
@@ -120,7 +122,6 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
 
         let stop_loss_price = tick_to_price(stop_loss_tick, decimals0, decimals1)?;
         let profit_taker_price = tick_to_price(profit_taker_tick, decimals0, decimals1)?;
-
         println!(
             "Position setup - Profit Taker: {}, Stop Loss: {} --- Starting rebalancer loop...",
             profit_taker_price, stop_loss_price
@@ -129,9 +130,25 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let interval_time = 120;
         println!("Loop will run every {} seconds", interval_time);
 
+        let entry_time = Instant::now();
+        let max_duration = Duration::from_secs(max_duration_mins * 60);
+
+        let tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
+        let tick_mid_snapped = snap_tick(tick_mid, tick_spacing)?;
+
         loop {
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
+
+            if entry_time.elapsed() >= max_duration {
+                // if price is above entry point, move stop loss up
+                if current_tick >= tick_mid_snapped {
+                    stop_loss_tick = tick_mid_snapped;
+                } else {
+                    // if price is below entry point, move profit target down
+                    profit_taker_tick = tick_mid_snapped;
+                }
+            }
 
             if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss_tick) {
                 println!("Stop loss triggered. Closing position...");

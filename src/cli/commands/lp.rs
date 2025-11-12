@@ -21,6 +21,8 @@ pub enum LPCommands {
         stop_loss_price: Option<f64>,
         #[arg(long, help = "Optional custom profit taker price (human-readable)")]
         profit_taker_price: Option<f64>,
+        #[arg(long, help = "Max duration LP should last in mins")]
+        max_duration_mins: u64,
     },
 
     DynamicRebalancer {
@@ -119,9 +121,16 @@ impl LPCommands {
                 token_id,
                 stop_loss_price,
                 profit_taker_price,
+                max_duration_mins,
             } => {
                 controller
-                    .static_rebalancer(pool_address, token_id, stop_loss_price, profit_taker_price)
+                    .static_rebalancer(
+                        pool_address,
+                        token_id,
+                        stop_loss_price,
+                        profit_taker_price,
+                        max_duration_mins,
+                    )
                     .await?
             }
 
