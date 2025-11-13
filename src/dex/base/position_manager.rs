@@ -6,7 +6,7 @@ use crate::contracts::{
 };
 use crate::dex::base::utils::process_transaction;
 use crate::dex::base::{
-    addresses::{self, ETH_ADDRESS, OWNER_ADDRESS, STABLE_COINS, USDC_ADDRESS},
+    addresses::{self, ETH_ADDRESS, STABLE_COINS, USDC_ADDRESS},
     utils::determine_shitcoin,
 };
 use crate::utils::{helpers::deadline, tick_math::price_to_tick};
@@ -329,6 +329,8 @@ impl<P: Provider<Optimism>> PositionManager<P> {
 
         tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 
+        // TODO: Can I actually use this Collect function to find out how much fees i collected first?
+
         let collect_result = self.collect(token_id).await?;
         if !collect_result.success {
             return Err(eyre!("Failed to collect fees: {}", collect_result.tx_hash));
@@ -513,7 +515,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
     pub async fn calculate_fees(&self, token_id: U256) -> Result<U256> {
         let collect_params = INonfungiblePositionManager::CollectParams {
             tokenId: token_id,
-            recipient: OWNER_ADDRESS,
+            recipient: self.app.wallet_address,
             amount0Max: u128::MAX,
             amount1Max: u128::MAX,
         };
@@ -538,7 +540,6 @@ impl<P: Provider<Optimism>> PositionManager<P> {
 
         let total_fees_usd = token0_usd_value + token1_usd_value;
 
-        // NOT THE RIGHT RETURN VALUE
         Ok(total_fees_usd)
     }
 

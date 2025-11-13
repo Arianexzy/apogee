@@ -23,6 +23,8 @@ pub struct UniV3Controller<P> {
     position_manager: Option<PositionManager<P>>,
 }
 
+const LOOP_INTERVAL_TIME: u64 = 120;
+
 impl UniV3Controller<()> {
     pub fn new() -> Result<Self> {
         Ok(Self {
@@ -97,7 +99,6 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         profit_taker_price: Option<f64>,
         max_duration_mins: u64,
     ) -> Result<()> {
-        println!("Getting pool contract and position data...");
         let pool_contract = self.pm().get_pool_contract(pool_address).await?;
         let tick_spacing = pool_contract.tickSpacing().call().await?;
 
@@ -119,8 +120,6 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         } else {
             determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper)
         };
-
-        let interval_time = 120;
 
         let entry_time = Instant::now();
         let max_duration_hrs = Duration::from_secs(max_duration_mins * 60);
@@ -145,9 +144,11 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                 // if price is above entry point, move stop loss up
                 if current_tick >= tick_mid_snapped {
                     stop_loss_tick = tick_mid_snapped;
+                    println!("Stop loss updated to mid tick.");
                 } else {
                     // if price is below entry point, move profit target down
                     profit_taker_tick = tick_mid_snapped;
+                    println!("Profit target updated to mid tick.");
                 }
             }
 
@@ -166,7 +167,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             // TODO: Probably add a timer to collect fees and sell them off every 8 hours or so
 
             // Sleep for X minutes
-            tokio::time::sleep(tokio::time::Duration::from_secs(interval_time)).await;
+            tokio::time::sleep(tokio::time::Duration::from_secs(LOOP_INTERVAL_TIME)).await;
         }
 
         Ok(())

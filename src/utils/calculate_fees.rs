@@ -56,27 +56,6 @@ pub async fn calculate_fees() -> Result<()> {
             println!("  Token0 fees: {} (raw units)", result.amount0);
             println!("  Token1 fees: {} (raw units)", result.amount1);
             println!();
-
-            // Compare with tokensOwed
-            println!("Comparison:");
-            println!("  tokensOwed0 from positions(): {}", position.tokensOwed0);
-            println!(
-                "  Actual uncollected token0 from collect(): {}",
-                result.amount0
-            );
-            println!("  tokensOwed1 from positions(): {}", position.tokensOwed1);
-            println!(
-                "  Actual uncollected token1 from collect(): {}",
-                result.amount1
-            );
-            println!();
-
-            if result.amount0 > U256::ZERO || result.amount1 > U256::ZERO {
-                println!("✅ CONFIRMED: collect() returns ONLY uncollected fees!");
-                println!("   Even though tokensOwed shows 0, collect() found actual fees.");
-            } else {
-                println!("⚠️  No fees accumulated yet in this position.");
-            }
         }
         Err(e) => {
             println!("\n❌ Error calling collect(): {}", e);
