@@ -207,8 +207,12 @@ impl LPCommands {
                     upper_price,
                     base_is_token0,
                 );
-                println!("Risk Percent: {:.2}%", analysis.risk_percent);
                 println!("Final Amount: ${:.2}", analysis.final_base_at_stop);
+                println!(
+                    "Total Loss: ${:.2}",
+                    initial_size - analysis.final_base_at_stop
+                );
+                println!("Risk Percent: {:.2}%", analysis.risk_percent);
             }
 
             LPCommands::CalculateFees { token_id } => {

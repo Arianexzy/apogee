@@ -12,6 +12,7 @@ use alloy::{
     primitives::{Address, U256},
     providers::Provider,
 };
+use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use eyre::Result;
 use op_alloy_network::Optimism;
 use std::sync::Arc;
@@ -23,7 +24,7 @@ pub struct UniV3Controller<P> {
     position_manager: Option<PositionManager<P>>,
 }
 
-const LOOP_INTERVAL_TIME: u64 = 120;
+const LOOP_INTERVAL_TIME: u64 = 180;
 
 impl UniV3Controller<()> {
     pub fn new() -> Result<Self> {
@@ -126,9 +127,12 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         };
 
         let entry_time = Instant::now();
-        let entry_time_display = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
+        let entry_time_display: DateTime<Utc> = Utc::now();
         let max_duration_hrs = Duration::from_secs(max_duration_mins * 60);
         let move_stops_duration_hrs = max_duration_hrs / 2;
+        let move_stops_time_display = entry_time_display
+            + ChronoDuration::from_std(move_stops_duration_hrs)
+                .unwrap_or_else(|_| ChronoDuration::seconds(0));
 
         let tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
         let tick_mid_snapped = snap_tick(tick_mid, tick_spacing)?;
@@ -140,11 +144,12 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let mut stops_already_adjusted = false;
 
         println!(
-            "Position setup - Profit Taker: {}, Stop Loss: {}, Mid Tick Price: {}, Entry Time: {}, Max Duration: {} hours --- Starting rebalancer loop...",
+            "Position setup:\n  Profit Taker: {}\n  Stop Loss: {}\n  Mid Tick Price: {}\n  Entry Time: {}\n  Move Stop Time: {}\n  Max Duration: {} hours\n--- Starting rebalancer loop...",
             profit_taker_price,
             stop_loss_price,
             mid_tick_price,
-            entry_time_display,
+            entry_time_display.format("%Y-%m-%d %H:%M:%S"),
+            move_stops_time_display.format("%Y-%m-%d %H:%M:%S"),
             max_duration_hrs.as_secs() / 3600,
         );
 
@@ -153,14 +158,29 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             let current_tick = slot0.tick;
 
             if entry_time.elapsed() >= move_stops_duration_hrs && !stops_already_adjusted {
-                // if price is above entry point, move stop loss up
-                if current_tick >= tick_mid_snapped {
-                    stop_loss_tick = tick_mid_snapped;
-                    println!("Stop loss updated to mid tick.");
+                let is_price_above = if is_shitcoin_token0 {
+                    current_tick >= tick_mid_snapped
                 } else {
-                    // if price is below entry point, move profit target down
+                    current_tick <= tick_mid_snapped
+                };
+
+                if is_price_above {
+                    // Tighten stop loss up/down toward mid tick
+                    stop_loss_tick = tick_mid_snapped;
+                    let new_stop_price = tick_to_price(stop_loss_tick, decimals0, decimals1)?;
+                    println!(
+                        "Stop loss updated to mid tick.\nNew Stop Price: {}",
+                        new_stop_price
+                    );
+                } else {
+                    // Tighten profit taker up/down toward mid tick
                     profit_taker_tick = tick_mid_snapped;
-                    println!("Profit target updated to mid tick.");
+                    let new_profit_taker_price =
+                        tick_to_price(profit_taker_tick, decimals0, decimals1)?;
+                    println!(
+                        "Profit target updated to mid tick.\nNew Profit Target Price: {}",
+                        new_profit_taker_price
+                    );
                 }
                 stops_already_adjusted = true;
             }
