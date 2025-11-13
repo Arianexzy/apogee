@@ -90,7 +90,11 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         Ok(())
     }
 
-    /// Simmple rebalancer that just closes the position when price is out of the tick range
+    pub async fn calculate_fees(&self, token_id: U256) -> Result<()> {
+        self.pm().calculate_fees(token_id).await?;
+        Ok(())
+    }
+
     pub async fn static_rebalancer(
         &self,
         pool_address: Address,
@@ -122,7 +126,9 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         };
 
         let entry_time = Instant::now();
+        let entry_time_display = chrono::Utc::now().format("%Y-%m-%d %H:%M:%S").to_string();
         let max_duration_hrs = Duration::from_secs(max_duration_mins * 60);
+        let move_stops_duration_hrs = max_duration_hrs / 2;
 
         let tick_mid = (tick_lower + tick_upper) / I24::try_from(2)?;
         let tick_mid_snapped = snap_tick(tick_mid, tick_spacing)?;
@@ -131,16 +137,22 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let profit_taker_price = tick_to_price(profit_taker_tick, decimals0, decimals1)?;
         let mid_tick_price = tick_to_price(tick_mid_snapped, decimals0, decimals1)?;
 
+        let mut stops_already_adjusted = false;
+
         println!(
-            "Position setup - Profit Taker: {}, Stop Loss: {}, Mid Tick Price: {}, Entry Time: {:?}, Max Duration: {:?} hours --- Starting rebalancer loop...",
-            profit_taker_price, stop_loss_price, mid_tick_price, entry_time, max_duration_hrs
+            "Position setup - Profit Taker: {}, Stop Loss: {}, Mid Tick Price: {}, Entry Time: {}, Max Duration: {} hours --- Starting rebalancer loop...",
+            profit_taker_price,
+            stop_loss_price,
+            mid_tick_price,
+            entry_time_display,
+            max_duration_hrs.as_secs() / 3600,
         );
 
         loop {
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
 
-            if entry_time.elapsed() >= max_duration_hrs {
+            if entry_time.elapsed() >= move_stops_duration_hrs && !stops_already_adjusted {
                 // if price is above entry point, move stop loss up
                 if current_tick >= tick_mid_snapped {
                     stop_loss_tick = tick_mid_snapped;
@@ -150,6 +162,13 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                     profit_taker_tick = tick_mid_snapped;
                     println!("Profit target updated to mid tick.");
                 }
+                stops_already_adjusted = true;
+            }
+
+            if entry_time.elapsed() >= max_duration_hrs {
+                println!("Max duration exceeded. Closing position...");
+                self.pm().close_position(token_id).await?;
+                break;
             }
 
             if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss_tick) {

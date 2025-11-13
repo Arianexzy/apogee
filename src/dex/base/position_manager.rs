@@ -6,7 +6,7 @@ use crate::contracts::{
 };
 use crate::dex::base::utils::process_transaction;
 use crate::dex::base::{
-    addresses::{self, ETH_ADDRESS, STABLE_COINS, USDC_ADDRESS},
+    addresses::{self, ETH_ADDRESS, USDC_ADDRESS},
     utils::determine_shitcoin,
 };
 use crate::utils::{helpers::deadline, tick_math::price_to_tick};
@@ -512,7 +512,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         Ok(true)
     }
 
-    pub async fn calculate_fees(&self, token_id: U256) -> Result<U256> {
+    pub async fn calculate_fees(&self, token_id: U256) -> Result<()> {
         let collect_params = INonfungiblePositionManager::CollectParams {
             tokenId: token_id,
             recipient: self.app.wallet_address,
@@ -524,23 +524,31 @@ impl<P: Provider<Optimism>> PositionManager<P> {
 
         let position = self.nfpm.positions(token_id).call().await?;
 
-        // TODO: Need to convert raw amounts to decimal form
         let decimals_token0 = self.get_decimals(position.token0).await?;
         let decimals_token1 = self.get_decimals(position.token1).await?;
 
-        let token0_amount = result.amount0 / U256::from(decimals_token0);
-        let token1_amount = result.amount1 / U256::from(decimals_token1);
+        let token0_amount: f64 =
+            (result.amount0.as_limbs()[0] as f64) / 10f64.powi(decimals_token0 as i32);
+        let token1_amount: f64 =
+            (result.amount1.as_limbs()[0] as f64) / 10f64.powi(decimals_token1 as i32);
 
-        // TODO: Need to convert to USD
         let token0_price = self.get_token_price_usd(position.token0).await?;
         let token1_price = self.get_token_price_usd(position.token1).await?;
 
-        let token0_usd_value = token0_amount * U256::from(token0_price);
-        let token1_usd_value = token1_amount * U256::from(token1_price);
+        let token0_usd_value = token0_amount * token0_price;
+        let token1_usd_value = token1_amount * token1_price;
 
         let total_fees_usd = token0_usd_value + token1_usd_value;
 
-        Ok(total_fees_usd)
+        println!("Token0 Amount: {}", token0_amount);
+        println!("Token1 Amount: {}", token1_amount);
+        println!("Token0 Coingecko Price in USD: {}", token0_price);
+        println!("Token1 Coingecko Price in USD: {}", token1_price);
+        println!("Total Token0 Value in USD: {}", token0_usd_value);
+        println!("Total Token1 Value in USD: {}", token1_usd_value);
+        println!("Total Fees in USD: {}", total_fees_usd);
+
+        Ok(())
     }
 
     async fn get_token_price_usd(&self, token: Address) -> Result<f64> {

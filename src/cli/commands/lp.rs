@@ -1,5 +1,4 @@
 use crate::dex::base::{position_manager::OpenPositionParams, uniswap_v3_dex::UniV3Controller};
-use crate::utils::calculate_fees::*;
 use crate::utils::calculate_risk::*;
 use alloy::primitives::{Address, U256};
 use clap::Subcommand;
@@ -21,7 +20,10 @@ pub enum LPCommands {
         stop_loss_price: Option<f64>,
         #[arg(long, help = "Optional custom profit taker price (human-readable)")]
         profit_taker_price: Option<f64>,
-        #[arg(long, help = "Max duration LP should last in mins")]
+        #[arg(
+            long,
+            help = "Max duration LP should last in mins. This should be as long as it can as there is another variable in the code that adjusts stops based on half this time"
+        )]
         max_duration_mins: u64,
     },
 
@@ -104,7 +106,10 @@ pub enum LPCommands {
         base_is_token0: bool,
     },
 
-    CalculateFees {},
+    CalculateFees {
+        #[arg(long)]
+        token_id: U256,
+    },
 }
 
 impl LPCommands {
@@ -206,7 +211,9 @@ impl LPCommands {
                 println!("Final Amount: ${:.2}", analysis.final_base_at_stop);
             }
 
-            LPCommands::CalculateFees {} => calculate_fees().await?,
+            LPCommands::CalculateFees { token_id } => {
+                controller.calculate_fees(token_id).await?;
+            }
         };
 
         Ok(())

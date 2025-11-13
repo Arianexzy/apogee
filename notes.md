@@ -45,3 +45,5 @@ Weth/Room: $12.00
 
 12/11
 Weth/Sapien: $5.62
+
+Usdc/Cypr: $15.28
