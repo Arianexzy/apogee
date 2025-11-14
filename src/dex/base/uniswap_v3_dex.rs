@@ -1,14 +1,14 @@
-use crate::config::APP_CONFIG;
-use crate::config::{app::AppConfig, chains::base::BaseNetwork};
+use crate::config::{APP_CONFIG, app::AppConfig, chains::base::BaseNetwork};
 use crate::contracts::INonfungiblePositionManager::MintParams;
 use crate::dex::base::{
     addresses::STABLE_COINS,
     position_manager::{OpenPositionParams, PositionManager},
-    utils::*,
 };
-use crate::utils::constants::*;
-use crate::utils::helpers::deadline;
-use crate::utils::tick_math::{price_to_tick, snap_tick, tick_to_price};
+use crate::utils::{
+    constants::*,
+    helpers::*,
+    tick_math::{price_to_tick, snap_tick, tick_to_price},
+};
 use alloy::{
     primitives::aliases::I24,
     primitives::{Address, U256},
