@@ -96,7 +96,8 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         Ok(())
     }
 
-    pub async fn static_rebalancer(
+    /// This rebalancer is immediately active and within range of the current price
+    pub async fn static_active_rebalancer(
         &self,
         pool_address: Address,
         token_id: U256,
@@ -204,6 +205,92 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
             }
 
             // TODO: Probably add a timer to collect fees and sell them off every 8 hours or so
+
+            // Sleep for X minutes
+            tokio::time::sleep(tokio::time::Duration::from_secs(LOOP_INTERVAL_TIME)).await;
+        }
+
+        Ok(())
+    }
+
+    /// This rebalancer is set below the current price and only is active is price falls
+    pub async fn static_inactive_rebalancer(
+        &self,
+        pool_address: Address,
+        token_id: U256,
+        stop_loss_price: Option<f64>,
+        profit_taker_price: Option<f64>,
+    ) -> Result<()> {
+        let pool_contract = self.pm().get_pool_contract(pool_address).await?;
+        let tick_spacing = pool_contract.tickSpacing().call().await?;
+
+        let (token0, token1, tick_lower, tick_upper, _liquidity) =
+            self.pm().get_position(token_id).await?;
+        let decimals0 = self.pm().get_decimals(token0).await?;
+        let decimals1 = self.pm().get_decimals(token1).await?;
+
+        let is_shitcoin_token0 = !STABLE_COINS.contains(&token0);
+
+        let stop_loss_tick = if let Some(price) = stop_loss_price {
+            price_to_tick(price, decimals0, decimals1, tick_spacing)?
+        } else {
+            determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper)
+        };
+
+        let profit_taker_tick = if let Some(price) = profit_taker_price {
+            price_to_tick(price, decimals0, decimals1, tick_spacing)?
+        } else {
+            determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper)
+        };
+
+        let entry_time_display: DateTime<Utc> = Utc::now();
+
+        let stop_loss_price = tick_to_price(stop_loss_tick, decimals0, decimals1)?;
+        let profit_taker_price = tick_to_price(profit_taker_tick, decimals0, decimals1)?;
+
+        println!(
+            "Position setup:\n  Profit Taker: {}\n  Stop Loss: {}\n  Entry Time: {}\n  --- Starting rebalancer loop...",
+            profit_taker_price,
+            stop_loss_price,
+            entry_time_display.format("%Y-%m-%d %H:%M:%S"),
+        );
+
+        let mut rebalancer_activated = false;
+        let mut entry_time = Instant::now();
+        let min_duration_hrs = Duration::from_secs(3600); // 1 hr
+
+        loop {
+            let slot0 = pool_contract.slot0().call().await?;
+            let current_tick = slot0.tick;
+
+            let is_price_below = if is_shitcoin_token0 {
+                current_tick <= profit_taker_tick
+            } else {
+                current_tick >= profit_taker_tick
+            };
+
+            if is_price_below && !rebalancer_activated {
+                println!("Rebalancer has been activated.");
+                rebalancer_activated = true;
+                entry_time = Instant::now();
+            }
+
+            if rebalancer_activated {
+                if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss_tick) {
+                    println!("Stop loss triggered. Closing position...");
+                    self.pm().close_position(token_id).await?;
+                    break;
+                }
+
+                if entry_time.elapsed() >= min_duration_hrs {
+                    if should_trigger_rebalance(is_shitcoin_token0, current_tick, profit_taker_tick)
+                    {
+                        println!("Profit taker triggered. Closing position...");
+                        self.pm().close_position(token_id).await?;
+                        break;
+                    }
+                }
+            }
 
             // Sleep for X minutes
             tokio::time::sleep(tokio::time::Duration::from_secs(LOOP_INTERVAL_TIME)).await;

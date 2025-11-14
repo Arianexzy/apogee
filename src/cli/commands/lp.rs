@@ -11,7 +11,7 @@ pub enum LPCommands {
         pool_address: Address,
     },
 
-    StaticRebalancer {
+    StaticActiveRebalancer {
         #[arg(long)]
         token_id: U256,
         #[arg(long)]
@@ -25,6 +25,17 @@ pub enum LPCommands {
             help = "Max duration LP should last in mins. This should be as long as it can as there is another variable in the code that adjusts stops based on half this time"
         )]
         max_duration_mins: u64,
+    },
+
+    StaticInactiveRebalancer {
+        #[arg(long)]
+        token_id: U256,
+        #[arg(long)]
+        pool_address: Address,
+        #[arg(long, help = "Optional custom stop loss price (human-readable)")]
+        stop_loss_price: Option<f64>,
+        #[arg(long, help = "Optional custom profit taker price (human-readable)")]
+        profit_taker_price: Option<f64>,
     },
 
     DynamicRebalancer {
@@ -121,7 +132,7 @@ impl LPCommands {
                 controller.check_pool_data(pool_address).await?
             }
 
-            LPCommands::StaticRebalancer {
+            LPCommands::StaticActiveRebalancer {
                 pool_address,
                 token_id,
                 stop_loss_price,
@@ -129,12 +140,28 @@ impl LPCommands {
                 max_duration_mins,
             } => {
                 controller
-                    .static_rebalancer(
+                    .static_active_rebalancer(
                         pool_address,
                         token_id,
                         stop_loss_price,
                         profit_taker_price,
                         max_duration_mins,
+                    )
+                    .await?
+            }
+
+            LPCommands::StaticInactiveRebalancer {
+                pool_address,
+                token_id,
+                stop_loss_price,
+                profit_taker_price,
+            } => {
+                controller
+                    .static_inactive_rebalancer(
+                        pool_address,
+                        token_id,
+                        stop_loss_price,
+                        profit_taker_price,
                     )
                     .await?
             }
