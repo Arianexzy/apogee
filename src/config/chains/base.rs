@@ -1,3 +1,4 @@
+use crate::config::APP_CONFIG;
 use crate::config::{app::AppConfig, chains::base_network_provider};
 use alloy::{
     providers::{Provider, ProviderBuilder, WsConnect},
@@ -45,10 +46,9 @@ impl BaseNetwork {
     }
 
     pub async fn write_provider(&self) -> Result<impl Provider<Optimism> + use<>> {
-        let app = AppConfig::new()?;
-        let signer = app.signer;
+        let signer = &APP_CONFIG.signer;
         let wallet = EthereumWallet::from(signer);
-        
+
         let provider = ProviderBuilder::new_with_network::<Optimism>()
             .wallet(wallet)
             .connect_http(self.http_rpc_url.clone());

@@ -875,6 +875,7 @@ dependencies = [
  "hmac",
  "indicatif",
  "k256",
+ "lazy_static",
  "log",
  "op-alloy",
  "op-alloy-consensus",

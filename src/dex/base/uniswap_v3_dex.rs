@@ -1,3 +1,4 @@
+use crate::config::APP_CONFIG;
 use crate::config::{app::AppConfig, chains::base::BaseNetwork};
 use crate::contracts::INonfungiblePositionManager::MintParams;
 use crate::dex::base::{
@@ -5,6 +6,7 @@ use crate::dex::base::{
     position_manager::{OpenPositionParams, PositionManager},
     utils::*,
 };
+use crate::utils::constants::*;
 use crate::utils::helpers::deadline;
 use crate::utils::tick_math::{price_to_tick, snap_tick, tick_to_price};
 use alloy::{
@@ -20,17 +22,15 @@ use tokio::time::{Duration, Instant};
 
 pub struct UniV3Controller<P> {
     network: BaseNetwork,
-    pub app: AppConfig, // TODO: Consider deleting this. Not sure I need that here
+    pub app: AppConfig,
     position_manager: Option<PositionManager<P>>,
 }
-
-const LOOP_INTERVAL_TIME: u64 = 180;
 
 impl UniV3Controller<()> {
     pub fn new() -> Result<Self> {
         Ok(Self {
             network: BaseNetwork::from_env(),
-            app: AppConfig::new()?,
+            app: APP_CONFIG.clone(),
             position_manager: None,
         })
     }
@@ -257,7 +257,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
 
         let mut rebalancer_activated = false;
         let mut entry_time = Instant::now();
-        let min_duration_hrs = Duration::from_secs(3600); // 1 hr
+        let min_duration_hrs = Duration::from_secs(MIN_DURATION_SECS); // 1 hr
 
         loop {
             let slot0 = pool_contract.slot0().call().await?;
