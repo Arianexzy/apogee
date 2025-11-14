@@ -1,5 +1,5 @@
 use crate::config::APP_CONFIG;
-use crate::config::{app::AppConfig, chains::base_network_provider};
+use crate::config::chains::base_network_provider;
 use alloy::{
     providers::{Provider, ProviderBuilder, WsConnect},
     transports::http::reqwest::Url,
