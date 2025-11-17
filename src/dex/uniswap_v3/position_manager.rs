@@ -1,16 +1,13 @@
 use crate::api::okx::aggregator::Aggregator;
-use crate::config::{app::AppConfig, chains::base::BaseNetwork};
+use crate::chains::traits::Chain;
+use crate::config::app::AppConfig;
 use crate::contracts::{
     INonfungiblePositionManager::{Collect, DecreaseLiquidity, IncreaseLiquidity, MintParams},
     {IERC20, INonfungiblePositionManager, IUniswapV3Pool},
 };
-use crate::dex::base::utils::process_transaction;
-use crate::dex::base::{
-    addresses::{self, ETH_ADDRESS, USDC_ADDRESS},
-    utils::determine_shitcoin,
-};
-use crate::utils::{helpers::deadline, tick_math::price_to_tick};
+use crate::utils::{helpers::*, tick_math::price_to_tick};
 use alloy::{
+    network::ReceiptResponse,
     primitives::{
         aliases::I24,
         {Address, B256, U256, utils::parse_units},
@@ -18,12 +15,11 @@ use alloy::{
     providers::Provider,
 };
 use eyre::{Result, bail, eyre};
-use op_alloy_network::Optimism;
 use serde::Deserialize;
 use std::sync::Arc;
 
-type NfpmInstance<P> =
-    INonfungiblePositionManager::INonfungiblePositionManagerInstance<Arc<P>, Optimism>;
+type NfpmInstance<P, N> =
+    INonfungiblePositionManager::INonfungiblePositionManagerInstance<Arc<P>, N>;
 
 #[derive(Debug, Deserialize)]
 struct CoinGeckoResponse {
@@ -81,20 +77,19 @@ pub struct MintResult {
 }
 
 #[derive(Clone)]
-pub struct PositionManager<P> {
+pub struct PositionManager<C: Chain, P: Provider<C::Network> + Send + Sync> {
     app: AppConfig,
-    pub nfpm: NfpmInstance<P>,
+    pub chain: C,
+    pub nfpm: NfpmInstance<P, C::Network>,
     pub provider: Arc<P>,
 }
 
-impl<P: Provider<Optimism>> PositionManager<P> {
-    pub fn new(provider: Arc<P>, app: AppConfig) -> Self {
-        let nfpm = INonfungiblePositionManager::new(
-            addresses::NONFUNGIBLE_POSITION_MANAGER,
-            Arc::clone(&provider),
-        );
+impl<C: Chain, P: Provider<C::Network> + Send + Sync> PositionManager<C, P> {
+    pub fn new(provider: Arc<P>, app: AppConfig, chain: C) -> Self {
+        let nfpm = INonfungiblePositionManager::new(chain.nfpm_address(), Arc::clone(&provider));
         Self {
             app,
+            chain,
             nfpm,
             provider,
         }
@@ -103,8 +98,11 @@ impl<P: Provider<Optimism>> PositionManager<P> {
     pub async fn get_pool_contract(
         &self,
         pool_address: Address,
-    ) -> Result<IUniswapV3Pool::IUniswapV3PoolInstance<impl Provider<Optimism>, Optimism>> {
-        Ok(IUniswapV3Pool::new(pool_address, &self.provider))
+    ) -> Result<IUniswapV3Pool::IUniswapV3PoolInstance<Arc<P>, C::Network>> {
+        Ok(IUniswapV3Pool::new(
+            pool_address,
+            Arc::clone(&self.provider),
+        ))
     }
 
     pub async fn get_position(&self, token_id: U256) -> Result<(Address, Address, I24, I24, u128)> {
@@ -119,13 +117,13 @@ impl<P: Provider<Optimism>> PositionManager<P> {
     }
 
     pub async fn get_decimals(&self, token: Address) -> Result<u8> {
-        let token_contract = IERC20::new(token, &self.provider);
+        let token_contract = IERC20::new(token, &*self.provider);
         Ok(token_contract.decimals().call().await?)
     }
 
     pub async fn get_token_balance(&self, token: Address) -> Result<U256> {
-        let token_contract: IERC20::IERC20Instance<_, Optimism> =
-            IERC20::new(token, &self.provider);
+        let token_contract: IERC20::IERC20Instance<_, C::Network> =
+            IERC20::new(token, &*self.provider);
         Ok(token_contract
             .balanceOf(self.app.wallet_address)
             .call()
@@ -212,8 +210,10 @@ impl<P: Provider<Optimism>> PositionManager<P> {
 
         println!("Minting NFT...");
         let pending_tx = self.nfpm.mint(params).send().await?;
-        let (tx_hash, gas_used, success, log) =
-            process_transaction::<IncreaseLiquidity>(pending_tx).await?;
+        let (tx_hash, gas_used, success, log) = self
+            .chain
+            .process_transaction::<IncreaseLiquidity>(pending_tx)
+            .await?;
 
         let token_id = log.data.tokenId;
         let liquidity = log.data.liquidity;
@@ -255,8 +255,10 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
 
         let pending_tx = self.nfpm.mint(params).send().await?;
-        let (tx_hash, gas_used, success, log) =
-            process_transaction::<IncreaseLiquidity>(pending_tx).await?;
+        let (tx_hash, gas_used, success, log) = self
+            .chain
+            .process_transaction::<IncreaseLiquidity>(pending_tx)
+            .await?;
 
         let token_id = log.data.tokenId;
         let liquidity = log.data.liquidity;
@@ -284,7 +286,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
 
         let token_contract = IERC20::new(token, &self.provider);
         let wallet = self.app.wallet_address;
-        let spender = addresses::NONFUNGIBLE_POSITION_MANAGER;
+        let spender = self.chain.nfpm_address();
 
         let current_allowance = token_contract.allowance(wallet, spender).call().await?;
 
@@ -302,11 +304,11 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             .get_receipt()
             .await?;
 
-        if !receipt.inner.inner.status() {
+        if !receipt.status() {
             return Err(eyre!("Approval transaction failed"));
         }
 
-        let tx_hash = receipt.inner.transaction_hash;
+        let tx_hash = receipt.transaction_hash();
         println!("Approve Tx Hash: {}", tx_hash);
         Ok(tx_hash)
     }
@@ -338,7 +340,11 @@ impl<P: Provider<Optimism>> PositionManager<P> {
 
         // Determine shitcoin and swap for USDC
         // TODO: I think I need to consider swapping back to WETH if I am using WETH as the stable
-        let shitcoin = determine_shitcoin(positions.token0, positions.token1);
+        let shitcoin = determine_shitcoin(
+            self.chain.stable_coins(),
+            positions.token0,
+            positions.token1,
+        );
         let (token_to_swap, _amount_to_swap) = if shitcoin == positions.token0 {
             (shitcoin, collect_result.token0_collected)
         } else if shitcoin == positions.token1 {
@@ -396,8 +402,10 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         let prepare_tx = self.nfpm.decreaseLiquidity(decrease_params);
         let gas_limit = prepare_tx.estimate_gas().await?;
         let pending_tx = prepare_tx.gas(gas_limit * 2).send().await?;
-        let (tx_hash, gas_used, success, log) =
-            process_transaction::<DecreaseLiquidity>(pending_tx).await?;
+        let (tx_hash, gas_used, success, log) = self
+            .chain
+            .process_transaction::<DecreaseLiquidity>(pending_tx)
+            .await?;
 
         let amount0 = log.data.amount0;
         let amount1 = log.data.amount1;
@@ -432,7 +440,10 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             .gas(gas_limit)
             .send()
             .await?;
-        let (tx_hash, gas_used, success, log) = process_transaction::<Collect>(pending_tx).await?;
+        let (tx_hash, gas_used, success, log) = self
+            .chain
+            .process_transaction::<Collect>(pending_tx)
+            .await?;
 
         let token0_collected = log.data.amount0;
         let token1_collected = log.data.amount1;
@@ -463,7 +474,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
     }
 
     pub async fn swap_all_to_usdc_from(&self, from_token: Address) -> Result<()> {
-        let to_token = USDC_ADDRESS;
+        let to_token = self.chain.usdc_address();
         let from_token_balance = self.get_token_balance(from_token).await?;
         Ok(self
             .execute_swap(from_token, to_token, from_token_balance)
@@ -477,14 +488,13 @@ impl<P: Provider<Optimism>> PositionManager<P> {
         to_token: Address,
         token_amount: U256,
     ) -> Result<()> {
-        // TODO: Consider moving this somwhere so OKX is not initialized many times
-        let network = BaseNetwork::from_env();
+        // TODO: Update aggregator to be chain agnostic
         let okx_aggregator = Aggregator::new(
-            network.http_rpc_url.to_string(),
-            network.chain_id.to_string(),
+            self.chain.http_rpc_url().to_string(),
+            self.chain.id().to_string(),
         )?;
 
-        let native_token_address = ETH_ADDRESS;
+        let native_token_address = self.chain.eth_address();
 
         okx_aggregator
             .execute_swap(native_token_address, from_token, to_token, token_amount)
@@ -500,13 +510,14 @@ impl<P: Provider<Optimism>> PositionManager<P> {
             .get_receipt()
             .await?;
 
-        if !receipt.inner.inner.status() {
+        if !receipt.status() {
             return Err(eyre!("Failed to burn NFT Position {}", token_id));
         }
 
         println!(
             "NFT Position {} burned successfully. TX: {}",
-            token_id, receipt.inner.transaction_hash
+            token_id,
+            receipt.transaction_hash()
         );
 
         Ok(true)
@@ -552,7 +563,7 @@ impl<P: Provider<Optimism>> PositionManager<P> {
     }
 
     async fn get_token_price_usd(&self, token: Address) -> Result<f64> {
-        if token == USDC_ADDRESS {
+        if token == self.chain.usdc_address() {
             return Ok(1.0);
         }
 
@@ -560,7 +571,8 @@ impl<P: Provider<Optimism>> PositionManager<P> {
 
         // Use CoinGecko API (free tier, no API key needed)
         let url = format!(
-            "https://api.coingecko.com/api/v3/simple/token_price/base?contract_addresses={}&vs_currencies=usd",
+            "https://api.coingecko.com/api/v3/simple/token_price/{}?contract_addresses={}&vs_currencies=usd",
+            self.chain.coingecko_platform(),
             token_lower
         );
 

@@ -5,6 +5,7 @@ Apogee - A parasitic fee accumulator for LP positions in Uniswap V3
 use eyre::Result;
 
 mod api;
+mod chains;
 mod cli;
 mod config;
 mod contracts;

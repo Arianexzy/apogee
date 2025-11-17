@@ -6,15 +6,12 @@ use alloy::{
 use eyre::Result;
 use op_alloy_network::Optimism;
 
+pub mod addresses;
 pub mod anvil;
 pub mod base;
+pub mod traits;
 
-#[repr(u64)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum ChainId {
-    Base = 8453,
-    Anvil = 31337,
-}
+pub use traits::{Chain, SupportedChain};
 
 pub async fn base_network_provider(url: Url) -> Result<impl Provider<Optimism>> {
     op_stack_provider(url).await

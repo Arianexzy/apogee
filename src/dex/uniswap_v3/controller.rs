@@ -1,9 +1,7 @@
-use crate::config::{APP_CONFIG, app::AppConfig, chains::base::BaseNetwork};
+use crate::chains::traits::Chain;
+use crate::config::{APP_CONFIG, app::AppConfig};
 use crate::contracts::INonfungiblePositionManager::MintParams;
-use crate::dex::base::{
-    addresses::STABLE_COINS,
-    position_manager::{OpenPositionParams, PositionManager},
-};
+use crate::dex::uniswap_v3::position_manager::{OpenPositionParams, PositionManager};
 use crate::utils::{
     constants::*,
     helpers::*,
@@ -16,41 +14,46 @@ use alloy::{
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use eyre::Result;
-use op_alloy_network::Optimism;
 use std::sync::Arc;
 use tokio::time::{Duration, Instant};
 
-pub struct UniV3Controller<P> {
-    network: BaseNetwork,
+pub struct UniV3Controller<C: Chain, P> {
+    chain: C,
     pub app: AppConfig,
-    position_manager: Option<PositionManager<P>>,
+    position_manager: Option<PositionManager<C, P>>,
 }
 
-impl UniV3Controller<()> {
-    pub fn new() -> Result<Self> {
+impl<C: Chain> UniV3Controller<C, ()> {
+    pub fn new(chain: C) -> Result<Self> {
         Ok(Self {
-            network: BaseNetwork::from_env(),
+            chain: chain.clone(),
             app: APP_CONFIG.clone(),
             position_manager: None,
         })
     }
 
     #[must_use]
-    pub async fn with_write_provider(self) -> Result<UniV3Controller<impl Provider<Optimism>>> {
-        let provider = self.network.write_provider().await?;
+    pub async fn with_write_provider(
+        self,
+    ) -> Result<UniV3Controller<C, impl Provider<C::Network>>> {
+        let provider = self.chain.write_provider().await?;
         let arc_provider = Arc::new(provider);
-        let position_manager = PositionManager::new(Arc::clone(&arc_provider), self.app.clone());
+        let pm = PositionManager::new(
+            Arc::clone(&arc_provider),
+            self.app.clone(),
+            self.chain.clone(),
+        );
 
         Ok(UniV3Controller {
-            network: self.network,
-            app: self.app,
-            position_manager: Some(position_manager),
+            chain: self.chain.clone(),
+            app: self.app.clone(),
+            position_manager: Some(pm),
         })
     }
 }
 
-impl<P: Provider<Optimism>> UniV3Controller<P> {
-    fn pm(&self) -> &PositionManager<P> {
+impl<C: Chain, P: Provider<C::Network> + Clone + Send + Sync> UniV3Controller<C, P> {
+    fn pm(&self) -> &PositionManager<C, P> {
         self.position_manager
             .as_ref()
             .expect("Position manager not initialized")
@@ -113,7 +116,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let decimals0 = self.pm().get_decimals(token0).await?;
         let decimals1 = self.pm().get_decimals(token1).await?;
 
-        let is_shitcoin_token0 = !STABLE_COINS.contains(&token0);
+        let is_shitcoin_token0 = !self.chain.stable_coins().contains(&token0);
 
         let mut stop_loss_tick = if let Some(price) = stop_loss_price {
             price_to_tick(price, decimals0, decimals1, tick_spacing)?
@@ -229,7 +232,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let decimals0 = self.pm().get_decimals(token0).await?;
         let decimals1 = self.pm().get_decimals(token1).await?;
 
-        let is_shitcoin_token0 = !STABLE_COINS.contains(&token0);
+        let is_shitcoin_token0 = !self.chain.stable_coins().contains(&token0);
 
         let stop_loss_tick = if let Some(price) = stop_loss_price {
             price_to_tick(price, decimals0, decimals1, tick_spacing)?
@@ -275,6 +278,8 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
                 entry_time = Instant::now();
             }
 
+            // TODO: Refactor this. I would like to get rid of the nested if statements in favor of something more Rust idiomatic like match statements.
+
             if rebalancer_activated {
                 if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss_tick) {
                     println!("Stop loss triggered. Closing position...");
@@ -317,7 +322,7 @@ impl<P: Provider<Optimism>> UniV3Controller<P> {
         let mut tick_width = tick_upper - tick_lower;
         let mut tick_width_snapped = snap_tick(tick_width, tick_spacing)?;
 
-        let is_shitcoin_token0 = !STABLE_COINS.contains(&token0);
+        let is_shitcoin_token0 = !self.chain.stable_coins().contains(&token0);
 
         let mut stop_loss_tick =
             determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper);

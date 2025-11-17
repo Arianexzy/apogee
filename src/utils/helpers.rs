@@ -15,6 +15,14 @@ pub fn deadline() -> U256 {
     U256::from(chrono::Utc::now().timestamp() + 60) // 1min deadline
 }
 
+pub fn determine_shitcoin(stable_coins: &[Address], token0: Address, token1: Address) -> Address {
+    if stable_coins.contains(&token0) {
+        token1
+    } else {
+        token0
+    }
+}
+
 pub fn determine_stop_loss_tick(is_shitcoin_token0: bool, tick_lower: I24, tick_upper: I24) -> I24 {
     if is_shitcoin_token0 {
         tick_lower

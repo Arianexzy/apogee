@@ -4,7 +4,6 @@ use lazy_static::lazy_static;
 use crate::config::app::AppConfig;
 
 pub mod app;
-pub mod chains;
 pub mod external_apis;
 
 lazy_static! {
