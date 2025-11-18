@@ -17,7 +17,7 @@ use eyre::Result;
 use std::sync::Arc;
 use tokio::time::{Duration, Instant};
 
-pub struct UniV3Controller<C: Chain, P> {
+pub struct UniV3Controller<C: Chain, P = ()> {
     chain: C,
     pub app: AppConfig,
     position_manager: Option<PositionManager<C, P>>,
@@ -26,33 +26,30 @@ pub struct UniV3Controller<C: Chain, P> {
 impl<C: Chain> UniV3Controller<C, ()> {
     pub fn new(chain: C) -> Result<Self> {
         Ok(Self {
-            chain: chain.clone(),
+            chain,
             app: APP_CONFIG.clone(),
             position_manager: None,
         })
     }
 
-    #[must_use]
     pub async fn with_write_provider(
         self,
-    ) -> Result<UniV3Controller<C, impl Provider<C::Network>>> {
+    ) -> Result<UniV3Controller<C, Arc<dyn Provider<C::Network> + Send + Sync>>> {
         let provider = self.chain.write_provider().await?;
-        let arc_provider = Arc::new(provider);
-        let pm = PositionManager::new(
-            Arc::clone(&arc_provider),
-            self.app.clone(),
-            self.chain.clone(),
-        );
+        let pm = PositionManager::new(provider, self.app.clone(), self.chain.clone());
 
         Ok(UniV3Controller {
-            chain: self.chain.clone(),
-            app: self.app.clone(),
+            chain: self.chain,
+            app: self.app,
             position_manager: Some(pm),
         })
     }
 }
 
-impl<C: Chain, P: Provider<C::Network> + Clone + Send + Sync> UniV3Controller<C, P> {
+impl<C: Chain, P> UniV3Controller<C, P>
+where
+    P: Provider<C::Network> + Clone + Send + Sync,
+{
     fn pm(&self) -> &PositionManager<C, P> {
         self.position_manager
             .as_ref()

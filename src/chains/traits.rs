@@ -9,6 +9,7 @@ use alloy::{
 };
 use eyre::Result;
 use serde::Deserialize;
+use std::sync::Arc;
 
 /// Trait for chain-specific configurations and providers
 pub trait Chain: Clone + Send + Sync + 'static {

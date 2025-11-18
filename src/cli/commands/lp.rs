@@ -1,6 +1,6 @@
-use crate::dex::uniswap_v3::{
-    position_manager::OpenPositionParams, controller::UniV3Controller,
-};
+use crate::chains::SupportedChain;
+use crate::chains::base::BaseNetwork;
+use crate::dex::uniswap_v3::{controller::UniV3Controller, position_manager::OpenPositionParams};
 use crate::utils::calculate_risk::*;
 use alloy::primitives::{Address, U256};
 use clap::Subcommand;
@@ -126,8 +126,21 @@ pub enum LPCommands {
 }
 
 impl LPCommands {
-    pub async fn handle_lp(cmd: LPCommands) -> Result<()> {
-        let controller = UniV3Controller::new()?.with_write_provider().await?;
+    pub async fn handle_lp(cmd: LPCommands, chain_str: String) -> Result<()> {
+        let chain = SupportedChain::from_str(&chain_str)?;
+
+        let controller = match chain {
+            SupportedChain::Base(chain_config) => {
+                UniV3Controller::<BaseNetwork, ()>::new(chain_config)?
+                    .with_write_provider()
+                    .await?
+            }
+            // SupportedChain::Arbitrum(chain_config) => {
+            //     UniV3Controller::<ArbitrumNetwork, ()>::new(chain_config)?
+            //         .with_write_provider()
+            //         .await?
+            // }
+        };
 
         match cmd {
             LPCommands::CheckPool { pool_address } => {

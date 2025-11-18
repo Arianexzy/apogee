@@ -77,14 +77,14 @@ pub struct MintResult {
 }
 
 #[derive(Clone)]
-pub struct PositionManager<C: Chain, P: Provider<C::Network> + Send + Sync> {
+pub struct PositionManager<C: Chain, P: Provider<C::Network> + Clone + Send + Sync> {
     app: AppConfig,
     pub chain: C,
     pub nfpm: NfpmInstance<P, C::Network>,
     pub provider: Arc<P>,
 }
 
-impl<C: Chain, P: Provider<C::Network> + Send + Sync> PositionManager<C, P> {
+impl<C: Chain, P: Provider<C::Network> + Clone + Send + Sync> PositionManager<C, P> {
     pub fn new(provider: Arc<P>, app: AppConfig, chain: C) -> Self {
         let nfpm = INonfungiblePositionManager::new(chain.nfpm_address(), Arc::clone(&provider));
         Self {

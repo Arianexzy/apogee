@@ -1,4 +1,4 @@
-use crate::config::chains::base::BaseNetwork;
+use crate::chains::base::BaseNetwork;
 use clap::Subcommand;
 use eyre::Result;
 
