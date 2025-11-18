@@ -17,7 +17,7 @@ use eyre::Result;
 use std::sync::Arc;
 use tokio::time::{Duration, Instant};
 
-pub struct UniV3Controller<C: Chain, P = ()> {
+pub struct UniV3Controller<C: Chain, P> {
     chain: C,
     pub app: AppConfig,
     position_manager: Option<PositionManager<C, P>>,
