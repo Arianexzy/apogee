@@ -9,7 +9,9 @@ path = "src/main.rs"
 
 [dependencies]
 alloy = { version = "1.0.16", features = ["full", "signer-keystore"] }
+alloy-network = "1.1.1"
 alloy-provider = "1.0.38"
+alloy-rpc-types = "1.1.1"
 alloy-transport = "1.0.20"
 base64 = "0.22.1"
 chrono = { version = "0.4.41", features = ["serde"] }

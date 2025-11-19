@@ -7,7 +7,7 @@ use crate::contracts::{
 };
 use crate::utils::{helpers::*, tick_math::price_to_tick};
 use alloy::{
-    network::ReceiptResponse,
+    network::{AnyNetwork, ReceiptResponse},
     primitives::{
         aliases::I24,
         {Address, B256, U256, utils::parse_units},
@@ -17,9 +17,6 @@ use alloy::{
 use eyre::{Result, bail, eyre};
 use serde::Deserialize;
 use std::sync::Arc;
-
-type NfpmInstance<P, N> =
-    INonfungiblePositionManager::INonfungiblePositionManagerInstance<Arc<P>, N>;
 
 #[derive(Debug, Deserialize)]
 struct CoinGeckoResponse {
@@ -76,15 +73,18 @@ pub struct MintResult {
     pub success: bool,
 }
 
+type NfpmInstance<P> =
+    INonfungiblePositionManager::INonfungiblePositionManagerInstance<Arc<P>, AnyNetwork>;
+
 #[derive(Clone)]
 pub struct PositionManager<C: Chain, P> {
     app: AppConfig,
     pub chain: C,
-    pub nfpm: NfpmInstance<P, C::Network>,
+    pub nfpm: NfpmInstance<P>,
     pub provider: Arc<P>,
 }
 
-impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
+impl<C: Chain, P: Provider<AnyNetwork>> PositionManager<C, P> {
     pub fn new(chain: C, provider: Arc<P>, app: AppConfig) -> Self {
         let nfpm = INonfungiblePositionManager::new(chain.nfpm_address(), Arc::clone(&provider));
         Self {
@@ -98,7 +98,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
     pub async fn get_pool_contract(
         &self,
         pool_address: Address,
-    ) -> Result<IUniswapV3Pool::IUniswapV3PoolInstance<Arc<P>, C::Network>> {
+    ) -> Result<IUniswapV3Pool::IUniswapV3PoolInstance<Arc<P>, AnyNetwork>> {
         Ok(IUniswapV3Pool::new(
             pool_address,
             Arc::clone(&self.provider),
@@ -122,7 +122,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
     }
 
     pub async fn get_token_balance(&self, token: Address) -> Result<U256> {
-        let token_contract: IERC20::IERC20Instance<_, C::Network> =
+        let token_contract: IERC20::IERC20Instance<_, AnyNetwork> =
             IERC20::new(token, &*self.provider);
         Ok(token_contract
             .balanceOf(self.app.wallet_address)

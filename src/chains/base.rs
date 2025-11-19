@@ -11,13 +11,13 @@ use alloy::{
     sol_types::SolEvent,
     transports::http::reqwest::Url,
 };
+use alloy_network::{AnyNetwork, EthereumWallet};
 use eyre::{Result, eyre};
-use op_alloy_network::{EthereumWallet, Optimism, ReceiptResponse};
+use op_alloy_network::{Optimism, ReceiptResponse};
 use op_alloy_rpc_types::OpTransactionReceipt;
 use serde::Deserialize;
 use std::any::type_name;
 use std::env;
-use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub struct BaseNetwork {
@@ -67,6 +67,30 @@ impl Chain for BaseNetwork {
         Some(self.wss_rpc_url.clone())
     }
 
+    async fn http_provider(&self) -> Result<impl Provider<Self::Network>> {
+        Ok(ProviderBuilder::new_with_network::<Self::Network>().connect_http(self.http_rpc_url()))
+    }
+
+    async fn write_provider(&self) -> Result<impl Provider<AnyNetwork>> {
+        let signer = &APP_CONFIG.signer;
+        let wallet = EthereumWallet::from(signer);
+
+        let provider = ProviderBuilder::new()
+            .network::<AnyNetwork>()
+            .wallet(wallet)
+            .connect_http(self.http_rpc_url.clone());
+        Ok(provider)
+    }
+
+    async fn ws_provider(&self) -> Result<Option<impl Provider<Self::Network>>> {
+        let ws = WsConnect::new(self.wss_rpc_url().unwrap());
+        Ok(Some(
+            ProviderBuilder::new_with_network::<Self::Network>()
+                .connect_ws(ws)
+                .await?,
+        ))
+    }
+
     fn stable_coins(&self) -> &'static [Address] {
         &[BASE_USDC_ADDRESS, BASE_WETH_ADDRESS, BASE_ETH_ADDRESS]
     }
@@ -91,32 +115,9 @@ impl Chain for BaseNetwork {
         "base"
     }
 
-    async fn http_provider(&self) -> Result<impl Provider<Self::Network>> {
-        Ok(ProviderBuilder::new_with_network::<Self::Network>().connect_http(self.http_rpc_url()))
-    }
-
-    async fn write_provider(&self) -> Result<impl Provider<Optimism>> {
-        let signer = &APP_CONFIG.signer;
-        let wallet = EthereumWallet::from(signer);
-
-        let provider = ProviderBuilder::new_with_network::<Optimism>()
-            .wallet(wallet)
-            .connect_http(self.http_rpc_url.clone());
-        Ok(provider)
-    }
-
-    async fn ws_provider(&self) -> Result<Option<impl Provider<Self::Network>>> {
-        let ws = WsConnect::new(self.wss_rpc_url().unwrap());
-        Ok(Some(
-            ProviderBuilder::new_with_network::<Self::Network>()
-                .connect_ws(ws)
-                .await?,
-        ))
-    }
-
     async fn process_transaction<T>(
         &self,
-        pending_tx: alloy_provider::PendingTransactionBuilder<Optimism>,
+        pending_tx: alloy_provider::PendingTransactionBuilder<AnyNetwork>,
     ) -> Result<(String, u64, bool, Log<T>)>
     where
         T: SolEvent + for<'de> Deserialize<'de> + 'static,

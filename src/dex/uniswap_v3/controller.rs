@@ -8,9 +8,11 @@ use crate::utils::{
     tick_math::{price_to_tick, snap_tick, tick_to_price},
 };
 use alloy::{
+    network::AnyNetwork,
     primitives::aliases::I24,
     primitives::{Address, U256},
     providers::Provider,
+    transports::http::reqwest::Url,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use eyre::Result;
@@ -34,21 +36,29 @@ impl<C: Chain> UniV3Controller<C, ()> {
 
     pub async fn with_write_provider(
         self,
-    ) -> Result<UniV3Controller<C, Arc<dyn Provider<C::Network> + Send + Sync>>> {
-        let provider = self.chain.write_provider().await?;
-        let pm = PositionManager::new(provider, self.app.clone(), self.chain.clone());
+        http_rpc_url: Url,
+    ) -> Result<UniV3Controller<C, impl Provider<AnyNetwork>>> {
+        let provider = write_provider(http_rpc_url).await?;
+        let arc_provider = Arc::new(provider);
+
+        let pm = PositionManager::new(
+            self.chain.clone(),
+            Arc::clone(&arc_provider),
+            self.app.clone(),
+        );
 
         Ok(UniV3Controller {
             chain: self.chain,
-            app: self.app,
+            app: APP_CONFIG.clone(),
             position_manager: Some(pm),
         })
     }
 }
 
-impl<C: Chain, P> UniV3Controller<C, P>
+impl<C, P> UniV3Controller<C, P>
 where
-    P: Provider<C::Network> + Clone + Send + Sync,
+    C: Chain,
+    P: Provider<AnyNetwork>,
 {
     fn pm(&self) -> &PositionManager<C, P> {
         self.position_manager
@@ -113,7 +123,7 @@ where
         let decimals0 = self.pm().get_decimals(token0).await?;
         let decimals1 = self.pm().get_decimals(token1).await?;
 
-        let is_shitcoin_token0 = !self.chain.stable_coins().contains(&token0);
+        let is_shitcoin_token0 = !self.pm().chain.stable_coins().contains(&token0);
 
         let mut stop_loss_tick = if let Some(price) = stop_loss_price {
             price_to_tick(price, decimals0, decimals1, tick_spacing)?
@@ -229,7 +239,7 @@ where
         let decimals0 = self.pm().get_decimals(token0).await?;
         let decimals1 = self.pm().get_decimals(token1).await?;
 
-        let is_shitcoin_token0 = !self.chain.stable_coins().contains(&token0);
+        let is_shitcoin_token0 = !self.pm().chain.stable_coins().contains(&token0);
 
         let stop_loss_tick = if let Some(price) = stop_loss_price {
             price_to_tick(price, decimals0, decimals1, tick_spacing)?
@@ -319,7 +329,7 @@ where
         let mut tick_width = tick_upper - tick_lower;
         let mut tick_width_snapped = snap_tick(tick_width, tick_spacing)?;
 
-        let is_shitcoin_token0 = !self.chain.stable_coins().contains(&token0);
+        let is_shitcoin_token0 = !self.pm().chain.stable_coins().contains(&token0);
 
         let mut stop_loss_tick =
             determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper);

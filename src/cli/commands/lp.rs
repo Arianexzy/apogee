@@ -1,10 +1,11 @@
-use crate::chains::SupportedChain;
 use crate::chains::base::BaseNetwork;
+use crate::chains::{Chain, SupportedChain};
 use crate::dex::uniswap_v3::{controller::UniV3Controller, position_manager::OpenPositionParams};
 use crate::utils::calculate_risk::*;
 use alloy::primitives::{Address, U256};
 use clap::Subcommand;
 use eyre::Result;
+use std::sync::Arc;
 
 #[derive(Subcommand)]
 pub enum LPCommands {
@@ -131,15 +132,16 @@ impl LPCommands {
 
         let controller = match chain {
             SupportedChain::Base(chain_config) => {
-                UniV3Controller::<BaseNetwork, ()>::new(chain_config)?
-                    .with_write_provider()
+                UniV3Controller::<BaseNetwork, ()>::new(chain_config.clone())?
+                    .with_write_provider(chain_config.http_rpc_url)
                     .await?
             }
+            
             // SupportedChain::Arbitrum(chain_config) => {
-            //     UniV3Controller::<ArbitrumNetwork, ()>::new(chain_config)?
-            //         .with_write_provider()
-            //         .await?
-            // }
+              //     UniV3Controller::<ArbitrumNetwork, ()>::new(chain_config)?
+              //         .with_write_provider()
+              //         .await?
+              // }
         };
 
         match cmd {
