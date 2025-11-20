@@ -74,8 +74,8 @@ pub struct MintResult {
     pub success: bool,
 }
 
-type NfpmInstance<C: Chain, P> =
-    INonfungiblePositionManager::INonfungiblePositionManagerInstance<Arc<P>, C::Network>;
+type NfpmInstance<C, P> =
+    INonfungiblePositionManager::INonfungiblePositionManagerInstance<Arc<P>, <C as Chain>::Network>;
 
 #[derive(Clone)]
 pub struct PositionManager<C: Chain, P> {
