@@ -11,7 +11,7 @@ use alloy::{
 };
 use chrono::{DateTime, Utc};
 use eyre::Result;
-use tokio::time::{Duration, Instant};
+use tokio::time::{Duration, Instant, sleep};
 
 /// Executes a "Limit Order" style inactive strategy.
 ///
@@ -142,8 +142,7 @@ impl StaticInactiveStrategy {
                 }
             }
 
-            // Sleep for X minutes
-            tokio::time::sleep(tokio::time::Duration::from_secs(LOOP_INTERVAL_TIME)).await;
+            sleep(Duration::from_secs(LOOP_INTERVAL_TIME)).await;
         }
 
         Ok(())

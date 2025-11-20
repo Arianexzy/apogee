@@ -11,7 +11,7 @@ use alloy::{
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use eyre::Result;
-use tokio::time::{Duration, Instant};
+use tokio::time::{Duration, Instant, sleep};
 
 /// Executes a time-decaying active rebalancing strategy.
 ///
@@ -187,7 +187,7 @@ impl StaticActiveStrategy {
                 }
             }
 
-            tokio::time::sleep(Duration::from_secs(LOOP_INTERVAL_TIME)).await;
+            sleep(Duration::from_secs(LOOP_INTERVAL_TIME)).await;
         }
 
         Ok(())
