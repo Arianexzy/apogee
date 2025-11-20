@@ -17,7 +17,7 @@ use alloy::{
 use eyre::{Result, bail, eyre};
 use serde::Deserialize;
 use std::sync::Arc;
-use tokio::time::sleep;
+use tokio::time::{Duration, sleep};
 
 #[derive(Debug, Deserialize)]
 struct CoinGeckoResponse {
@@ -251,7 +251,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
             .await?;
 
         // I may need to wait for the approval to update on-chain but not sure
-        sleep(tokio::time::Duration::from_secs(5)).await;
+        sleep(Duration::from_secs(5)).await;
 
         let pending_tx = self.nfpm.mint(params).send().await?;
         let (tx_hash, gas_used, success, log) = self
@@ -294,7 +294,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
             return Ok(B256::ZERO);
         }
 
-        sleep(tokio::time::Duration::from_secs(5)).await;
+        sleep(Duration::from_secs(5)).await;
 
         // Send approval transaction
         let pending_tx = token_contract.approve(spender, amount).send().await?;
@@ -329,7 +329,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
             ));
         }
 
-        sleep(tokio::time::Duration::from_secs(5)).await;
+        sleep(Duration::from_secs(5)).await;
 
         // TODO: Can I actually use this Collect function to find out how much fees i collected first?
 
@@ -359,7 +359,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         };
         self.swap_all_to_usdc_from(token_to_swap).await?;
 
-        sleep(tokio::time::Duration::from_secs(10)).await;
+        sleep(Duration::from_secs(10)).await;
 
         // Debug: Temporarily disabling this as its got a nonce issue and causes the program to crash and restart a bunch of times
         // Uncommenting to test again. Burning works on every other function
