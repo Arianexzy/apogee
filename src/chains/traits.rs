@@ -1,4 +1,4 @@
-use crate::chains::base::BaseNetwork;
+use crate::chains::{arbitrum::ArbitrumNetwork, base::BaseNetwork};
 use alloy::{
     network::Network,
     primitives::{Address, Log},
@@ -66,7 +66,7 @@ pub trait Chain: Clone + 'static {
 #[derive(Clone)]
 pub enum SupportedChain {
     Base(BaseNetwork),
-    // Arbitrum(ArbitrumNetwork),
+    Arbitrum(ArbitrumNetwork),
 }
 
 impl SupportedChain {
@@ -74,7 +74,7 @@ impl SupportedChain {
     pub fn from_str(s: &str) -> Result<Self> {
         match s.to_lowercase().as_str() {
             "base" => Ok(Self::Base(BaseNetwork::from_env())),
-            // "arbitrum" => Ok(Self::Arbitrum(ArbitrumNetwork::from_env())),
+            "arbitrum" => Ok(Self::Arbitrum(ArbitrumNetwork::from_env())),
             _ => eyre::bail!("Unsupported chain: {}", s),
         }
     }

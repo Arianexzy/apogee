@@ -8,6 +8,7 @@ use op_alloy_network::Optimism;
 
 pub mod addresses;
 pub mod anvil;
+pub mod arbitrum;
 pub mod base;
 pub mod traits;
 

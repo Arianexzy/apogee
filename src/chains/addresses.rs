@@ -3,8 +3,17 @@ use alloy::primitives::{Address, address};
 // Token Addresses
 pub const BASE_USDC_ADDRESS: Address = address!("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
 pub const BASE_WETH_ADDRESS: Address = address!("0x4200000000000000000000000000000000000006");
+
+// TODO: I think maybe I should change this to the actual Base Eth address. I'm not sure exactly why or where I got this address. Same for Arbitrum below
 pub const BASE_ETH_ADDRESS: Address = address!("0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"); // Native ETH
+
+pub const ARBITRUM_USDC_ADDRESS: Address = address!("0xaf88d065e77c8cC2239327C5EDb3A432268e5831");
+pub const ARBITRUM_WETH_ADDRESS: Address = address!("0x82aF49447D8a07e3bd95BD0d56f35241523fBab1");
+pub const ARBITRUM_ETH_ADDRESS: Address = address!("0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"); // Native ETH
 
 // Uniswap V3 Addresses
 pub const BASE_NONFUNGIBLE_POSITION_MANAGER: Address =
     address!("0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1");
+
+pub const ARBITRUM_NONFUNGIBLE_POSITION_MANAGER: Address =
+    address!("0xC36442b4a4522E871399CD717aBDD847Ab11FE88");

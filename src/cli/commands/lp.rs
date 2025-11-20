@@ -1,7 +1,9 @@
-use crate::chains::{SupportedChain, base::BaseNetwork};
+use crate::chains::Chain;
+use crate::chains::{SupportedChain, arbitrum::ArbitrumNetwork, base::BaseNetwork};
 use crate::dex::uniswap_v3::{controller::UniV3Controller, position_manager::OpenPositionParams};
 use crate::utils::calculate_risk::*;
 use alloy::primitives::{Address, U256};
+use alloy::providers::Provider;
 use clap::Subcommand;
 use eyre::Result;
 
@@ -128,16 +130,23 @@ impl LPCommands {
     pub async fn handle_lp(cmd: LPCommands, chain_str: String) -> Result<()> {
         let chain = SupportedChain::from_str(&chain_str)?;
 
-        let controller = match chain {
+        match chain {
             SupportedChain::Base(chain_config) => {
-                UniV3Controller::<BaseNetwork, ()>::new(chain_config).await?
-            } // SupportedChain::Arbitrum(chain_config) => {
-              //     UniV3Controller::<ArbitrumNetwork, ()>::new(chain_config)?
-              //         .with_write_provider()
-              //         .await?
-              // }
-        };
+                let controller = UniV3Controller::<BaseNetwork, ()>::new(chain_config).await?;
+                Self::execute_command(controller, cmd).await
+            }
+            SupportedChain::Arbitrum(chain_config) => {
+                let controller = UniV3Controller::<ArbitrumNetwork, ()>::new(chain_config).await?;
+                Self::execute_command(controller, cmd).await
+            }
+        }
+    }
 
+    async fn execute_command<C, P>(controller: UniV3Controller<C, P>, cmd: LPCommands) -> Result<()>
+    where
+        C: Chain,
+        P: Provider<C::Network>,
+    {
         match cmd {
             LPCommands::CheckPool { pool_address } => {
                 controller.check_pool_data(pool_address).await?

@@ -11,7 +11,6 @@ use alloy::{
     sol_types::SolEvent,
     transports::http::reqwest::Url,
 };
-// use alloy_network::{AnyNetwork, EthereumWallet};
 use eyre::{Result, eyre};
 use op_alloy_network::{EthereumWallet, Optimism, ReceiptResponse};
 use op_alloy_rpc_types::OpTransactionReceipt;
