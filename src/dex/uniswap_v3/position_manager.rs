@@ -17,6 +17,7 @@ use alloy::{
 use eyre::{Result, bail, eyre};
 use serde::Deserialize;
 use std::sync::Arc;
+use tokio::time::sleep;
 
 #[derive(Debug, Deserialize)]
 struct CoinGeckoResponse {
@@ -250,7 +251,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
             .await?;
 
         // I may need to wait for the approval to update on-chain but not sure
-        tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+        sleep(tokio::time::Duration::from_secs(5)).await;
 
         let pending_tx = self.nfpm.mint(params).send().await?;
         let (tx_hash, gas_used, success, log) = self
@@ -293,7 +294,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
             return Ok(B256::ZERO);
         }
 
-        tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+        sleep(tokio::time::Duration::from_secs(5)).await;
 
         // Send approval transaction
         let pending_tx = token_contract.approve(spender, amount).send().await?;
@@ -312,6 +313,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
     }
 
     //** REMEMBER!! -->>> OKX doesn't work in the Philippines so need the VPN.
+    // WARNING: This will not work if swapping for two stables such as WETH/USDC
     pub async fn close_position(&self, token_id: U256) -> Result<()> {
         let positions = self.nfpm.positions(token_id).call().await?;
 
@@ -327,7 +329,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
             ));
         }
 
-        tokio::time::sleep(tokio::time::Duration::from_secs(5)).await;
+        sleep(tokio::time::Duration::from_secs(5)).await;
 
         // TODO: Can I actually use this Collect function to find out how much fees i collected first?
 
@@ -357,11 +359,12 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         };
         self.swap_all_to_usdc_from(token_to_swap).await?;
 
-        tokio::time::sleep(tokio::time::Duration::from_secs(10)).await;
+        sleep(tokio::time::Duration::from_secs(10)).await;
 
         // Debug: Temporarily disabling this as its got a nonce issue and causes the program to crash and restart a bunch of times
-        // println!("Burning NFT...");
-        // self.burn_nft(token_id).await?;
+        // Uncommenting to test again. Burning works on every other function
+        println!("Burning NFT...");
+        self.burn_nft(token_id).await?;
 
         println!(
             "Position for token ID {} has been successfully closed, liquidated, and burned.",
