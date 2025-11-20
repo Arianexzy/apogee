@@ -6,7 +6,7 @@ use crate::utils::{
     tick_math::{price_to_tick, tick_to_price},
 };
 use alloy::{
-    primitives::{Address, U256},
+    primitives::{Address, U256, aliases::I24},
     providers::Provider,
 };
 use chrono::{DateTime, Utc};
@@ -34,6 +34,30 @@ use tokio::time::{Duration, Instant};
 /// The goal of this strategy is focus on minimizing Impermanent Loss by not immediately taking it
 /// on, but rather wait for a drawdown to increase odds of a bounce back so the position will stop
 /// out back at the top of the range.
+
+enum StrategyState {
+    /// Waiting for price to cross range
+    Idle,
+    /// Position is activated. Holds activation time
+    Active { start_time: Instant },
+}
+
+enum Decision {
+    /// Do nothing, sleep and loop again
+    Wait,
+    /// Switch from Idle to Active
+    ActivatePosition,
+    /// Exit strategy
+    CloseAndExit { reason: &'static str },
+}
+
+struct StrategyContext {
+    is_shitcoin: bool,
+    stop_loss_tick: I24,
+    profit_taker_tick: I24,
+    min_duration: Duration,
+}
+
 pub struct StaticInactiveStrategy;
 
 impl StaticInactiveStrategy {
@@ -48,6 +72,7 @@ impl StaticInactiveStrategy {
         C: Chain,
         P: Provider<C::Network>,
     {
+        // --- Setup Data ---
         let pool_contract = pm.get_pool_contract(pool_address).await?;
         let tick_spacing = pool_contract.tickSpacing().call().await?;
 
@@ -58,6 +83,7 @@ impl StaticInactiveStrategy {
 
         let is_shitcoin_token0 = !pm.chain.stable_coins().contains(&token0);
 
+        // --- Calculate Ticks ---
         let stop_loss_tick = if let Some(price) = stop_loss_price {
             price_to_tick(price, decimals0, decimals1, tick_spacing)?
         } else {
@@ -70,8 +96,8 @@ impl StaticInactiveStrategy {
             determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper)
         };
 
+        // --- Logging ---
         let entry_time_display: DateTime<Utc> = Utc::now();
-
         let stop_loss_price = tick_to_price(stop_loss_tick, decimals0, decimals1)?;
         let profit_taker_price = tick_to_price(profit_taker_tick, decimals0, decimals1)?;
 
@@ -82,42 +108,37 @@ impl StaticInactiveStrategy {
             entry_time_display.format("%Y-%m-%d %H:%M:%S"),
         );
 
-        let mut rebalancer_activated = false;
-        let mut entry_time = Instant::now();
-        let min_duration_hrs = Duration::from_secs(MIN_DURATION_SECS); // 1 hr
+        // --- Initialize State and Context ---
+        let mut state = StrategyState::Idle;
+
+        let context = StrategyContext {
+            is_shitcoin: is_shitcoin_token0,
+            stop_loss_tick,
+            profit_taker_tick,
+            min_duration: Duration::from_secs(MIN_DURATION_SECS),
+        };
 
         loop {
             let slot0 = pool_contract.slot0().call().await?;
             let current_tick = slot0.tick;
 
-            let is_price_below = if is_shitcoin_token0 {
-                current_tick <= profit_taker_tick
-            } else {
-                current_tick >= profit_taker_tick
-            };
+            let decision = Self::evaluate_decision(&state, current_tick, &context);
 
-            if is_price_below && !rebalancer_activated {
-                println!("Rebalancer has been activated.");
-                rebalancer_activated = true;
-                entry_time = Instant::now();
-            }
-
-            // TODO: Refactor this. I would like to get rid of the nested if statements in favor of something more Rust idiomatic like match statements.
-
-            if rebalancer_activated {
-                if should_trigger_stop_loss(is_shitcoin_token0, current_tick, stop_loss_tick) {
-                    println!("Stop loss triggered. Closing position...");
+            match decision {
+                Decision::Wait => {
+                    // Do nothing, continue to sleep
+                }
+                Decision::ActivatePosition => {
+                    println!("Price crossed threshold. Rebalancer ACTIVATED.");
+                    // State transition to Active
+                    state = StrategyState::Active {
+                        start_time: Instant::now(),
+                    }
+                }
+                Decision::CloseAndExit { reason } => {
+                    println!("🚨{} triggered. Closing position...", reason);
                     pm.close_position(token_id).await?;
                     break;
-                }
-
-                if entry_time.elapsed() >= min_duration_hrs {
-                    if should_trigger_rebalance(is_shitcoin_token0, current_tick, profit_taker_tick)
-                    {
-                        println!("Profit taker triggered. Closing position...");
-                        pm.close_position(token_id).await?;
-                        break;
-                    }
                 }
             }
 
@@ -126,5 +147,53 @@ impl StaticInactiveStrategy {
         }
 
         Ok(())
+    }
+
+    /// Determines the next action based on state and market data
+    fn evaluate_decision(
+        state: &StrategyState,
+        current_tick: I24,
+        ctx: &StrategyContext,
+    ) -> Decision {
+        match state {
+            // If idle, decide to activate
+            StrategyState::Idle => {
+                let is_price_below = if ctx.is_shitcoin {
+                    current_tick <= ctx.profit_taker_tick
+                } else {
+                    current_tick >= ctx.profit_taker_tick
+                };
+
+                if is_price_below {
+                    Decision::ActivatePosition
+                } else {
+                    Decision::Wait
+                }
+            }
+
+            // If active, check stop loss and profit taker
+            StrategyState::Active { start_time } => {
+                // Check stop loss
+                if should_trigger_stop_loss(ctx.is_shitcoin, current_tick, ctx.stop_loss_tick) {
+                    return Decision::CloseAndExit {
+                        reason: "Stop Loss",
+                    };
+                }
+
+                // Check minimum duration
+                if start_time.elapsed() < ctx.min_duration {
+                    return Decision::Wait;
+                }
+
+                // Check profit taker (only after duration)
+                if should_trigger_rebalance(ctx.is_shitcoin, current_tick, ctx.profit_taker_tick) {
+                    return Decision::CloseAndExit {
+                        reason: "Profit Taker",
+                    };
+                }
+
+                Decision::Wait
+            }
+        }
     }
 }
