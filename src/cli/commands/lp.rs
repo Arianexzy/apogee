@@ -1,11 +1,9 @@
-use crate::chains::base::BaseNetwork;
-use crate::chains::{Chain, SupportedChain};
+use crate::chains::{SupportedChain, base::BaseNetwork};
 use crate::dex::uniswap_v3::{controller::UniV3Controller, position_manager::OpenPositionParams};
 use crate::utils::calculate_risk::*;
 use alloy::primitives::{Address, U256};
 use clap::Subcommand;
 use eyre::Result;
-use std::sync::Arc;
 
 #[derive(Subcommand)]
 pub enum LPCommands {
