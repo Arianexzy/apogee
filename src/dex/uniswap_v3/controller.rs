@@ -8,11 +8,9 @@ use crate::utils::{
     tick_math::{price_to_tick, snap_tick, tick_to_price},
 };
 use alloy::{
-    network::AnyNetwork,
     primitives::aliases::I24,
     primitives::{Address, U256},
     providers::Provider,
-    transports::http::reqwest::Url,
 };
 use chrono::{DateTime, Duration as ChronoDuration, Utc};
 use eyre::Result;
@@ -20,35 +18,16 @@ use std::sync::Arc;
 use tokio::time::{Duration, Instant};
 
 pub struct UniV3Controller<C: Chain, P> {
-    chain: C,
     pub app: AppConfig,
     position_manager: Option<PositionManager<C, P>>,
 }
 
 impl<C: Chain> UniV3Controller<C, ()> {
-    pub fn new(chain: C) -> Result<Self> {
-        Ok(Self {
-            chain,
-            app: APP_CONFIG.clone(),
-            position_manager: None,
-        })
-    }
-
-    pub async fn with_write_provider(
-        self,
-        http_rpc_url: Url,
-    ) -> Result<UniV3Controller<C, impl Provider<AnyNetwork>>> {
-        let provider = write_provider(http_rpc_url).await?;
-        let arc_provider = Arc::new(provider);
-
-        let pm = PositionManager::new(
-            self.chain.clone(),
-            Arc::clone(&arc_provider),
-            self.app.clone(),
-        );
+    pub async fn new(chain: C) -> Result<UniV3Controller<C, impl Provider<C::Network>>> {
+        let provider = Arc::new(chain.clone().write_provider().await?);
+        let pm = PositionManager::new(chain.clone(), provider, APP_CONFIG.clone());
 
         Ok(UniV3Controller {
-            chain: self.chain,
             app: APP_CONFIG.clone(),
             position_manager: Some(pm),
         })
@@ -58,7 +37,7 @@ impl<C: Chain> UniV3Controller<C, ()> {
 impl<C, P> UniV3Controller<C, P>
 where
     C: Chain,
-    P: Provider<AnyNetwork>,
+    P: Provider<C::Network>,
 {
     fn pm(&self) -> &PositionManager<C, P> {
         self.position_manager

@@ -1,10 +1,4 @@
-use crate::config::APP_CONFIG;
 use alloy::primitives::{Address, U256, aliases::I24};
-use alloy::{
-    providers::{Provider, ProviderBuilder, RootProvider, WsConnect},
-    transports::http::reqwest::Url,
-};
-use alloy_network::{AnyNetwork, EthereumWallet};
 use eyre::{Result, eyre};
 
 pub fn convert_string_address_to_alloy_address(address: String) -> Result<Address> {
@@ -90,15 +84,4 @@ pub fn update_trailing_stop_loss(
             println!("Updated stop loss to: {stop_loss}");
         }
     }
-}
-
-pub async fn write_provider(http_rpc_url: Url) -> Result<impl Provider<AnyNetwork>> {
-    let signer = &APP_CONFIG.signer;
-    let wallet = EthereumWallet::from(signer);
-
-    let provider = ProviderBuilder::new()
-        .network::<AnyNetwork>()
-        .wallet(wallet)
-        .connect_http(http_rpc_url);
-    Ok(provider)
 }

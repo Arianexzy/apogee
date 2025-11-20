@@ -132,12 +132,8 @@ impl LPCommands {
 
         let controller = match chain {
             SupportedChain::Base(chain_config) => {
-                UniV3Controller::<BaseNetwork, ()>::new(chain_config.clone())?
-                    .with_write_provider(chain_config.http_rpc_url)
-                    .await?
-            }
-            
-            // SupportedChain::Arbitrum(chain_config) => {
+                UniV3Controller::<BaseNetwork, ()>::new(chain_config).await?
+            } // SupportedChain::Arbitrum(chain_config) => {
               //     UniV3Controller::<ArbitrumNetwork, ()>::new(chain_config)?
               //         .with_write_provider()
               //         .await?

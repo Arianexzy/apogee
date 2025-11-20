@@ -7,7 +7,7 @@ use crate::contracts::{
 };
 use crate::utils::{helpers::*, tick_math::price_to_tick};
 use alloy::{
-    network::{AnyNetwork, ReceiptResponse},
+    network::ReceiptResponse,
     primitives::{
         aliases::I24,
         {Address, B256, U256, utils::parse_units},
@@ -73,18 +73,18 @@ pub struct MintResult {
     pub success: bool,
 }
 
-type NfpmInstance<P> =
-    INonfungiblePositionManager::INonfungiblePositionManagerInstance<Arc<P>, AnyNetwork>;
+type NfpmInstance<C: Chain, P> =
+    INonfungiblePositionManager::INonfungiblePositionManagerInstance<Arc<P>, C::Network>;
 
 #[derive(Clone)]
 pub struct PositionManager<C: Chain, P> {
     app: AppConfig,
     pub chain: C,
-    pub nfpm: NfpmInstance<P>,
+    pub nfpm: NfpmInstance<C, P>,
     pub provider: Arc<P>,
 }
 
-impl<C: Chain, P: Provider<AnyNetwork>> PositionManager<C, P> {
+impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
     pub fn new(chain: C, provider: Arc<P>, app: AppConfig) -> Self {
         let nfpm = INonfungiblePositionManager::new(chain.nfpm_address(), Arc::clone(&provider));
         Self {
@@ -98,7 +98,7 @@ impl<C: Chain, P: Provider<AnyNetwork>> PositionManager<C, P> {
     pub async fn get_pool_contract(
         &self,
         pool_address: Address,
-    ) -> Result<IUniswapV3Pool::IUniswapV3PoolInstance<Arc<P>, AnyNetwork>> {
+    ) -> Result<IUniswapV3Pool::IUniswapV3PoolInstance<Arc<P>, C::Network>> {
         Ok(IUniswapV3Pool::new(
             pool_address,
             Arc::clone(&self.provider),
@@ -122,8 +122,8 @@ impl<C: Chain, P: Provider<AnyNetwork>> PositionManager<C, P> {
     }
 
     pub async fn get_token_balance(&self, token: Address) -> Result<U256> {
-        let token_contract: IERC20::IERC20Instance<_, AnyNetwork> =
-            IERC20::new(token, &*self.provider);
+        let token_contract: IERC20::IERC20Instance<Arc<P>, C::Network> =
+            IERC20::new(token, Arc::clone(&self.provider));
         Ok(token_contract
             .balanceOf(self.app.wallet_address)
             .call()
@@ -219,8 +219,6 @@ impl<C: Chain, P: Provider<AnyNetwork>> PositionManager<C, P> {
         let liquidity = log.data.liquidity;
         let amount0 = log.data.amount0;
         let amount1 = log.data.amount1;
-
-        // TODO: Refund any remaining token values that were not added to the LP
 
         println!(
             "Position Opened Successfully - TX: {}, Token ID: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",

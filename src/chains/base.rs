@@ -7,13 +7,13 @@ use crate::chains::{
 use crate::config::APP_CONFIG;
 use alloy::{
     primitives::{Address, Log},
-    providers::{Provider, ProviderBuilder, WsConnect},
+    providers::{PendingTransactionBuilder, Provider, ProviderBuilder, WsConnect},
     sol_types::SolEvent,
     transports::http::reqwest::Url,
 };
-use alloy_network::{AnyNetwork, EthereumWallet};
+// use alloy_network::{AnyNetwork, EthereumWallet};
 use eyre::{Result, eyre};
-use op_alloy_network::{Optimism, ReceiptResponse};
+use op_alloy_network::{EthereumWallet, Optimism, ReceiptResponse};
 use op_alloy_rpc_types::OpTransactionReceipt;
 use serde::Deserialize;
 use std::any::type_name;
@@ -71,14 +71,13 @@ impl Chain for BaseNetwork {
         Ok(ProviderBuilder::new_with_network::<Self::Network>().connect_http(self.http_rpc_url()))
     }
 
-    async fn write_provider(&self) -> Result<impl Provider<AnyNetwork>> {
+    async fn write_provider(self) -> Result<impl Provider<Self::Network>> {
         let signer = &APP_CONFIG.signer;
         let wallet = EthereumWallet::from(signer);
 
-        let provider = ProviderBuilder::new()
-            .network::<AnyNetwork>()
+        let provider = ProviderBuilder::new_with_network::<Self::Network>()
             .wallet(wallet)
-            .connect_http(self.http_rpc_url.clone());
+            .connect_http(self.http_rpc_url);
         Ok(provider)
     }
 
@@ -117,7 +116,7 @@ impl Chain for BaseNetwork {
 
     async fn process_transaction<T>(
         &self,
-        pending_tx: alloy_provider::PendingTransactionBuilder<AnyNetwork>,
+        pending_tx: PendingTransactionBuilder<Self::Network>,
     ) -> Result<(String, u64, bool, Log<T>)>
     where
         T: SolEvent + for<'de> Deserialize<'de> + 'static,
