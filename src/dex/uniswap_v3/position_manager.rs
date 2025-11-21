@@ -1,6 +1,5 @@
 use crate::api::okx::aggregator::Aggregator;
 use crate::chains::addresses::BNB_USDT_ADDRESS;
-use crate::chains::bnb::BnbNetwork;
 use crate::chains::traits::Chain;
 use crate::config::app::AppConfig;
 use crate::contracts::{

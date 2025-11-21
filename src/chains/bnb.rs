@@ -17,6 +17,7 @@ use eyre::{Result, eyre};
 use serde::Deserialize;
 use std::any::type_name;
 use std::env;
+use tokio::time::{Duration, timeout};
 
 #[derive(Debug, Clone)]
 pub struct BnbNetwork {
@@ -118,6 +119,7 @@ impl Chain for BnbNetwork {
         "bnb"
     }
 
+    /// For other chains, I was using 2 confirmations but for BNB, that seems to be too much and when Alloy polls the RPC, its not getting the second confirmation so the Mint NFT function just hangs forever while Alloy is waiting. So for BNB, I am removing the confirmations and adding a timeout so it will stop hanging
     async fn process_transaction<T>(
         &self,
         pending_tx: PendingTransactionBuilder<Self::Network>,
@@ -125,16 +127,35 @@ impl Chain for BnbNetwork {
     where
         T: SolEvent + for<'de> Deserialize<'de> + 'static,
     {
-        let receipt = pending_tx
-            .with_required_confirmations(2)
-            .get_receipt()
-            .await?;
+        // Log the hash immediately
+        let tx_hash = *pending_tx.tx_hash();
+        println!(
+            "  ⏳ Transaction broadcasted: {:?}. Waiting for receipt...",
+            tx_hash
+        );
+
+        // Define a timeout duration (e.g., 60 seconds)
+        let wait_duration = Duration::from_secs(60);
+
+        // Fetch receipt with a Timeout
+        let receipt_result = timeout(wait_duration, pending_tx.get_receipt()).await;
+
+        // Handle the timeout logic
+        let receipt = match receipt_result {
+            Ok(inner_result) => inner_result?,
+            Err(_) => {
+                // The timeout elapsed
+                return Err(eyre!(
+                    "Timeout waiting for receipt for tx: {:?}. Check BscScan.",
+                    tx_hash
+                ));
+            }
+        };
 
         let success = receipt.status();
-        let tx_hash = receipt.transaction_hash();
         let gas_used = receipt.gas_used();
 
-        println!("Tx Hash: {:?} (Success: {})", tx_hash, success);
+        println!("  ✅ Receipt found! (Success: {})", success);
 
         if !success {
             return Err(eyre!("Transaction reverted with gas used: {}", gas_used));
