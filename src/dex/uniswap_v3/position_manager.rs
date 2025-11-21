@@ -1,4 +1,6 @@
 use crate::api::okx::aggregator::Aggregator;
+use crate::chains::addresses::BNB_USDT_ADDRESS;
+use crate::chains::bnb::BnbNetwork;
 use crate::chains::traits::Chain;
 use crate::config::app::AppConfig;
 use crate::contracts::{
@@ -361,11 +363,8 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         };
         self.swap_all_to_usdc_from(token_to_swap).await?;
 
-        sleep(Duration::from_secs(10)).await;
+        sleep(Duration::from_secs(2)).await;
 
-        // Debug: Temporarily disabling this as its got a nonce issue and causes the program to crash and restart a bunch of times
-        // Uncommenting to test again. Burning works on every other function
-        println!("Burning NFT...");
         self.burn_nft(token_id).await?;
 
         println!(
@@ -477,7 +476,14 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
     }
 
     pub async fn swap_all_to_usdc_from(&self, from_token: Address) -> Result<()> {
-        let to_token = self.chain.usdc_address();
+        // Use USDT for BNB chain
+        let bnb_chain_id = 56;
+        let to_token = if self.chain.id() == bnb_chain_id {
+            BNB_USDT_ADDRESS
+        } else {
+            self.chain.usdc_address()
+        };
+
         let from_token_balance = self.get_token_balance(from_token).await?;
         Ok(self
             .execute_swap(from_token, to_token, from_token_balance)
@@ -507,7 +513,16 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
     }
 
     pub async fn burn_nft(&self, token_id: U256) -> Result<bool> {
-        let pending_tx = self.nfpm.burn(token_id).send().await?;
+        // Force fetch the actual nonce from the network
+        // PM and the OKX aggregator both initialize different providers and those two separate providers are carrying different nonces. So we need to fetch the actual nonce.
+        let current_nonce =
+            rpc_retry!(self.provider.get_transaction_count(self.app.wallet_address))?;
+
+        println!("Burning NFT with fresh nonce {}", current_nonce);
+
+        // Explicitly set the nonce on the transaction builder
+        let pending_tx = rpc_retry!(self.nfpm.burn(token_id).nonce(current_nonce).send())?;
+
         let receipt = pending_tx
             .with_required_confirmations(2)
             .get_receipt()

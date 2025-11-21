@@ -11,7 +11,7 @@ pub const BASE_WETH_ADDRESS: Address = address!("0x42000000000000000000000000000
 pub const BASE_ETH_ADDRESS: Address = address!("0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"); // Native ETH
 
 pub const BNB_USDC_ADDRESS: Address = address!("0x8AC76a51cc950d9822D68b83fE1Ad97B32Cd580d");
-pub const BNB_USDT_ADDRESS: Address = address!("0x9e5AAC1Ba1a2e6aEd6b32689DFcF62A509Ca96f3");
+pub const BNB_USDT_ADDRESS: Address = address!("0x55d398326f99059ff775485246999027b3197955");
 pub const BNB_WETH_ADDRESS: Address = address!("0x4DB5a66E937A9F4473fA95b1cAF1d1E1D62E29EA");
 pub const BNB_ETH_ADDRESS: Address = address!("0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"); // Native ETH
 
