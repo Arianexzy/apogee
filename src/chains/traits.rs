@@ -1,4 +1,6 @@
-use crate::chains::{arbitrum::ArbitrumNetwork, base::BaseNetwork, polygon::PolygonNetwork};
+use crate::chains::{
+    arbitrum::ArbitrumNetwork, base::BaseNetwork, bnb::BnbNetwork, polygon::PolygonNetwork,
+};
 use alloy::{
     network::Network,
     primitives::{Address, Log},
@@ -68,6 +70,7 @@ pub enum SupportedChain {
     Arbitrum(ArbitrumNetwork),
     Base(BaseNetwork),
     Polygon(PolygonNetwork),
+    Bnb(BnbNetwork),
 }
 
 impl SupportedChain {
@@ -77,6 +80,7 @@ impl SupportedChain {
             "base" => Ok(Self::Base(BaseNetwork::from_env())),
             "arbitrum" => Ok(Self::Arbitrum(ArbitrumNetwork::from_env())),
             "polygon" => Ok(Self::Polygon(PolygonNetwork::from_env())),
+            "bnb" => Ok(Self::Bnb(BnbNetwork::from_env())),
             _ => eyre::bail!("Unsupported chain: {}", s),
         }
     }

@@ -1,4 +1,5 @@
 use crate::chains::Chain;
+use crate::chains::bnb::BnbNetwork;
 use crate::chains::{
     SupportedChain, arbitrum::ArbitrumNetwork, base::BaseNetwork, polygon::PolygonNetwork,
 };
@@ -133,12 +134,16 @@ impl LPCommands {
         let chain = SupportedChain::from_str(&chain_str)?;
 
         match chain {
+            SupportedChain::Arbitrum(chain_config) => {
+                let controller = UniV3Controller::<ArbitrumNetwork, ()>::new(chain_config).await?;
+                Self::execute_command(controller, cmd).await
+            }
             SupportedChain::Base(chain_config) => {
                 let controller = UniV3Controller::<BaseNetwork, ()>::new(chain_config).await?;
                 Self::execute_command(controller, cmd).await
             }
-            SupportedChain::Arbitrum(chain_config) => {
-                let controller = UniV3Controller::<ArbitrumNetwork, ()>::new(chain_config).await?;
+            SupportedChain::Bnb(chain_config) => {
+                let controller = UniV3Controller::<BnbNetwork, ()>::new(chain_config).await?;
                 Self::execute_command(controller, cmd).await
             }
             SupportedChain::Polygon(chain_config) => {
