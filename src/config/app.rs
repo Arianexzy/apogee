@@ -1,4 +1,4 @@
-use crate::utils::helpers::convert_string_address_to_alloy_address;
+use crate::utils::{constants::SLIPPAGE, helpers::convert_string_address_to_alloy_address};
 use alloy::{primitives::Address, signers::local::PrivateKeySigner};
 use eyre::{Result, eyre};
 use std::{env, path::PathBuf};
@@ -43,6 +43,6 @@ impl AppConfig {
     }
 
     fn get_slippage() -> String {
-        "0.005".to_string()
+        SLIPPAGE.to_string()
     }
 }

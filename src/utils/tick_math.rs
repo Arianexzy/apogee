@@ -1,4 +1,4 @@
-use alloy::primitives::{U256, aliases::I24};
+use alloy::primitives::aliases::I24;
 use eyre::Result;
 
 /// Convert a human-readable price into a valid Uniswap v3 tick

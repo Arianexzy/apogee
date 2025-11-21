@@ -1,3 +1,4 @@
+use crate::rpc_retry;
 use crate::chains::{
     Chain,
     addresses::{

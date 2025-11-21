@@ -5,6 +5,7 @@ use crate::contracts::{
     INonfungiblePositionManager::{Collect, DecreaseLiquidity, IncreaseLiquidity, MintParams},
     {IERC20, INonfungiblePositionManager, IUniswapV3Pool},
 };
+use crate::rpc_retry;
 use crate::utils::{helpers::*, tick_math::price_to_tick};
 use alloy::{
     network::ReceiptResponse,
@@ -119,7 +120,8 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
 
     pub async fn get_decimals(&self, token: Address) -> Result<u8> {
         let token_contract = IERC20::new(token, &*self.provider);
-        Ok(token_contract.decimals().call().await?)
+        let decimals = rpc_retry!(token_contract.decimals().call())?;
+        Ok(decimals)
     }
 
     pub async fn get_token_balance(&self, token: Address) -> Result<U256> {
@@ -401,8 +403,8 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         };
 
         let prepare_tx = self.nfpm.decreaseLiquidity(decrease_params);
-        let gas_limit = prepare_tx.estimate_gas().await?;
-        let pending_tx = prepare_tx.gas(gas_limit * 2).send().await?;
+        let gas_limit = rpc_retry!(prepare_tx.clone().estimate_gas())?;
+        let pending_tx = rpc_retry!(prepare_tx.clone().gas(gas_limit * 2).send())?;
         let (tx_hash, gas_used, success, log) = self
             .chain
             .process_transaction::<DecreaseLiquidity>(pending_tx)
@@ -435,12 +437,12 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         };
 
         let gas_limit = 300_000;
-        let pending_tx = self
-            .nfpm
-            .collect(collect_params)
-            .gas(gas_limit)
-            .send()
-            .await?;
+        let pending_tx = rpc_retry!(
+            self.nfpm
+                .collect(collect_params.clone())
+                .gas(gas_limit)
+                .send()
+        )?;
         let (tx_hash, gas_used, success, log) = self
             .chain
             .process_transaction::<Collect>(pending_tx)

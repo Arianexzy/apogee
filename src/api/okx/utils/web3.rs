@@ -1,6 +1,7 @@
 use crate::config::APP_CONFIG;
 use crate::config::app::{AppConfig, Signer};
 use crate::contracts::IERC20;
+use crate::rpc_retry;
 use alloy::{
     network::Ethereum,
     primitives::{Address, Bytes, U256},
@@ -44,8 +45,8 @@ impl Web3 {
             .estimate_gas(wallet_address, tx_to_address, calldata.clone())
             .await?;
 
-        let nonce = self.get_nonce(wallet_address).await?;
-        let gas_price = self.gas_price().await?;
+        let nonce = rpc_retry!(self.get_nonce(wallet_address))?;
+        let gas_price = rpc_retry!(self.gas_price())?;
 
         Ok((gas_limit, nonce, gas_price))
     }
@@ -60,7 +61,7 @@ impl Web3 {
             .from(wallet_address)
             .to(token_address)
             .input(calldata.into());
-        let gas = self.provider.estimate_gas(tx).await?;
+        let gas = rpc_retry!(self.provider.estimate_gas(tx.clone()))?;
 
         Ok(gas)
     }
@@ -80,10 +81,11 @@ impl Web3 {
         spender_address: Address,
     ) -> Result<U256> {
         let token_contract = IERC20::new(token_address, &self.provider);
-        let allowance = token_contract
-            .allowance(wallet_address, spender_address)
-            .call()
-            .await?;
+        let allowance = rpc_retry!(
+            token_contract
+                .allowance(wallet_address, spender_address)
+                .call()
+        )?;
 
         Ok(allowance)
     }

@@ -1,5 +1,6 @@
 use crate::chains::traits::Chain;
 use crate::dex::uniswap_v3::position_manager::PositionManager;
+use crate::rpc_retry;
 use crate::utils::{
     constants::*,
     helpers::*,
@@ -74,7 +75,7 @@ impl StaticInactiveStrategy {
     {
         // --- Setup Data ---
         let pool_contract = pm.get_pool_contract(pool_address).await?;
-        let tick_spacing = pool_contract.tickSpacing().call().await?;
+        let tick_spacing = rpc_retry!(pool_contract.tickSpacing().call())?;
 
         let (token0, token1, tick_lower, tick_upper, _liquidity) =
             pm.get_position(token_id).await?;
@@ -119,7 +120,7 @@ impl StaticInactiveStrategy {
         };
 
         loop {
-            let slot0 = pool_contract.slot0().call().await?;
+            let slot0 = rpc_retry!(pool_contract.slot0().call())?;
             let current_tick = slot0.tick;
 
             let decision = Self::evaluate_decision(&state, current_tick, &context);
