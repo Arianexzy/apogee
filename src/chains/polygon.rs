@@ -2,7 +2,7 @@ use crate::chains::{
     Chain,
     addresses::{
         POLYGON_ETH_ADDRESS, POLYGON_NONFUNGIBLE_POSITION_MANAGER, POLYGON_USDC_ADDRESS,
-        POLYGON_WETH_ADDRESS,
+        POLYGON_WETH_ADDRESS, POLYGON_WPOL_ADDRESS,
     },
 };
 use crate::config::APP_CONFIG;
@@ -94,6 +94,7 @@ impl Chain for PolygonNetwork {
             POLYGON_USDC_ADDRESS,
             POLYGON_WETH_ADDRESS,
             POLYGON_ETH_ADDRESS,
+            POLYGON_WPOL_ADDRESS,
         ]
     }
 

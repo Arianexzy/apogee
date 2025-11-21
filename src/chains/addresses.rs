@@ -14,6 +14,7 @@ pub const ARBITRUM_ETH_ADDRESS: Address = address!("0xEeeeeEeeeEeEeeEeEeEeeEEEee
 pub const POLYGON_USDC_ADDRESS: Address = address!("0x3c499c542cEF5E3811e1192ce70d8cC03d5c3359");
 pub const POLYGON_WETH_ADDRESS: Address = address!("0x7ceB23fD6bC0adD59E62ac25578270cFf1b9f619");
 pub const POLYGON_ETH_ADDRESS: Address = address!("0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE"); // Native ETH
+pub const POLYGON_WPOL_ADDRESS: Address = address!("0x0d500B1d8E8eF31E21C99d1Db9A6444d3ADf1270"); // Native ETH
 
 // Uniswap V3 Addresses
 pub const BASE_NONFUNGIBLE_POSITION_MANAGER: Address =
