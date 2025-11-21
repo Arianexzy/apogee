@@ -116,7 +116,7 @@ impl Chain for BnbNetwork {
     }
 
     fn coingecko_platform(&self) -> &'static str {
-        "bnb"
+        "binance-smart-chain"
     }
 
     /// For other chains, I was using 2 confirmations but for BNB, that seems to be too much and when Alloy polls the RPC, its not getting the second confirmation so the Mint NFT function just hangs forever while Alloy is waiting. So for BNB, I am removing the confirmations and adding a timeout so it will stop hanging

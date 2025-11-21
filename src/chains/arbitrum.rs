@@ -115,7 +115,7 @@ impl Chain for ArbitrumNetwork {
     }
 
     fn coingecko_platform(&self) -> &'static str {
-        "arbitrum"
+        "arbitrum-one"
     }
 
     async fn process_transaction<T>(

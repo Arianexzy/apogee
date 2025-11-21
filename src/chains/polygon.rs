@@ -115,7 +115,7 @@ impl Chain for PolygonNetwork {
     }
 
     fn coingecko_platform(&self) -> &'static str {
-        "polygon"
+        "polygon-pos"
     }
 
     async fn process_transaction<T>(
