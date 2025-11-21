@@ -10,6 +10,7 @@ pub mod addresses;
 pub mod anvil;
 pub mod arbitrum;
 pub mod base;
+pub mod polygon;
 pub mod traits;
 
 pub use traits::{Chain, SupportedChain};

@@ -1,4 +1,4 @@
-use crate::chains::{arbitrum::ArbitrumNetwork, base::BaseNetwork};
+use crate::chains::{arbitrum::ArbitrumNetwork, base::BaseNetwork, polygon::PolygonNetwork};
 use alloy::{
     network::Network,
     primitives::{Address, Log},
@@ -65,8 +65,9 @@ pub trait Chain: Clone + 'static {
 /// Enum for supported chains
 #[derive(Clone)]
 pub enum SupportedChain {
-    Base(BaseNetwork),
     Arbitrum(ArbitrumNetwork),
+    Base(BaseNetwork),
+    Polygon(PolygonNetwork),
 }
 
 impl SupportedChain {
@@ -75,6 +76,7 @@ impl SupportedChain {
         match s.to_lowercase().as_str() {
             "base" => Ok(Self::Base(BaseNetwork::from_env())),
             "arbitrum" => Ok(Self::Arbitrum(ArbitrumNetwork::from_env())),
+            "polygon" => Ok(Self::Polygon(PolygonNetwork::from_env())),
             _ => eyre::bail!("Unsupported chain: {}", s),
         }
     }

@@ -1,5 +1,7 @@
 use crate::chains::Chain;
-use crate::chains::{SupportedChain, arbitrum::ArbitrumNetwork, base::BaseNetwork};
+use crate::chains::{
+    SupportedChain, arbitrum::ArbitrumNetwork, base::BaseNetwork, polygon::PolygonNetwork,
+};
 use crate::dex::uniswap_v3::{controller::UniV3Controller, position_manager::OpenPositionParams};
 use crate::utils::calculate_risk::*;
 use alloy::primitives::{Address, U256};
@@ -137,6 +139,10 @@ impl LPCommands {
             }
             SupportedChain::Arbitrum(chain_config) => {
                 let controller = UniV3Controller::<ArbitrumNetwork, ()>::new(chain_config).await?;
+                Self::execute_command(controller, cmd).await
+            }
+            SupportedChain::Polygon(chain_config) => {
+                let controller = UniV3Controller::<PolygonNetwork, ()>::new(chain_config).await?;
                 Self::execute_command(controller, cmd).await
             }
         }
