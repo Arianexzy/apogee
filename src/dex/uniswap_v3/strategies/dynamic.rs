@@ -104,11 +104,21 @@ impl DynamicStrategy {
             is_shitcoin,
         };
 
-        // --- Initialize State ---
         // Fetch the fresh position data to build initial state object
         let mut state = Self::fetch_state_from_chain(&context, initial_token_id).await?;
 
-        Self::log_state(&state, &context)?;
+        // --- Logging ---
+        let tick_mid = (state.tick_lower + state.tick_upper) / I24::try_from(2)?;
+        let tick_mid_snapped = snap_tick(tick_mid, tick_spacing)?;
+
+        let sl_disp = tick_to_price(state.stop_loss_tick, decimals0, decimals1)?;
+        let rt_disp = tick_to_price(state.rebalance_trigger_tick, decimals0, decimals1)?;
+        let mid_disp = tick_to_price(tick_mid_snapped, decimals0, decimals1)?;
+
+        println!(
+            "Position setup:\n  Rebalance Trigger: {}\n  Stop Loss: {}\n  Mid Price: {}\n",
+            rt_disp, sl_disp, mid_disp,
+        );
 
         loop {
             let slot0 = context.pool_contract.slot0().call().await?;
@@ -140,7 +150,6 @@ impl DynamicStrategy {
                     // Update state to track the NEW position
                     state = Self::fetch_state_from_chain(&context, new_token_id).await?;
 
-                    println!("✅ Rebalance Complete. New Token ID: {}", state.token_id);
                     Self::log_state(&state, &context)?;
                 }
             }
@@ -253,9 +262,11 @@ impl DynamicStrategy {
 
     fn log_state<C: Chain, P>(state: &PositionState, ctx: &StrategyContext<C, P>) -> Result<()> {
         let sl_price = tick_to_price(state.stop_loss_tick, ctx.decimals0, ctx.decimals1)?;
+        let pt_price = tick_to_price(state.rebalance_trigger_tick, ctx.decimals0, ctx.decimals1)?;
+
         println!(
-            "Updated Strategy State:\n  Token ID: {}\n  Stop Loss Price: {}",
-            state.token_id, sl_price
+            "Updated Strategy State:\n  Token ID: {}\n  Stop Loss Price: {}\n Profit Taker Price: {}",
+            state.token_id, sl_price, pt_price,
         );
         Ok(())
     }

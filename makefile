@@ -29,6 +29,14 @@ deploy-static-inactive: build-image
 	fi
 	fly machine run -a apogee --restart no --name $(machine_name) $(IMAGE_NAME) --file-secret /app/keystore/apogee.json=KEYSTORE_JSON -- lp static-inactive-rebalancer --chain $(chain) --token-id $(token_id) --pool-address $(pool_address) $(if $(stop_loss_price),--stop-loss-price $(stop_loss_price)) $(if $(profit_taker_price),--profit-taker-price $(profit_taker_price))
 
+deploy-dynamic: build-image
+	@if [ -z "$(chain)" ] [ -z "$(token_id)" ] || [ -z "$(pool_address)" ] || [ -z "$(machine_name)" ]; then \
+		echo "Error: Must provide chain, token_id, pool_address, and machine_name."; \
+		echo "Usage: make deploy chain=<chain> token_id=<value> pool_address=<value> machine_name=<name> [stop_loss_price=<value>] [profit_taker_price=<value>]"; \
+		exit 1; \
+	fi
+	fly machine run -a apogee --restart no --name $(machine_name) $(IMAGE_NAME) --file-secret /app/keystore/apogee.json=KEYSTORE_JSON -- lp dynamic-rebalancer --chain $(chain) --token-id $(token_id) --pool-address $(pool_address)
+
 set-keystore-env-var:
 	fly secrets set KEYSTORE_JSON="$(cat keystore/apogee.json | base64 -w 0)" -a apogee
 
