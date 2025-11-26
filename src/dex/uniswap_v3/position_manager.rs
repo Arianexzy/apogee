@@ -134,6 +134,13 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
             .await?)
     }
 
+    /// Force fetch the actual nonce from the network
+    /// PM and the OKX aggregator both initialize different providers and those two separate providers are carrying different nonces. So we need to fetch the actual nonce.
+    async fn get_fresh_nonce(&self) -> Result<u64> {
+        let nonce = rpc_retry!(self.provider.get_transaction_count(self.app.wallet_address))?;
+        Ok(nonce)
+    }
+
     pub async fn check_pool_data(&self, pool_address: Address) -> Result<()> {
         let pool_contract = self.get_pool_contract(pool_address).await?;
 
@@ -242,8 +249,6 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
 
     pub async fn rebalance_position(&self, params: MintParams) -> Result<MintResult> {
         println!("Opening position with params:");
-        println!("  Token0: {}", params.token0);
-        println!("  Token1: {}", params.token1);
         println!("  Tick Range: {} to {}", params.tickLower, params.tickUpper);
         println!("  Amount0 Desired: {}", params.amount0Desired);
         println!("  Amount1 Desired: {}", params.amount1Desired);
@@ -256,7 +261,9 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         // I may need to wait for the approval to update on-chain but not sure
         sleep(Duration::from_secs(5)).await;
 
-        let pending_tx = self.nfpm.mint(params).send().await?;
+        let current_nonce = self.get_fresh_nonce().await?;
+
+        let pending_tx = self.nfpm.mint(params).nonce(current_nonce).send().await?;
         let (tx_hash, gas_used, success, log) = self
             .chain
             .process_transaction::<IncreaseLiquidity>(pending_tx)
@@ -299,8 +306,14 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
 
         sleep(Duration::from_secs(5)).await;
 
+        let current_nonce = self.get_fresh_nonce().await?;
+
         // Send approval transaction
-        let pending_tx = token_contract.approve(spender, amount).send().await?;
+        let pending_tx = token_contract
+            .approve(spender, amount)
+            .nonce(current_nonce)
+            .send()
+            .await?;
         let receipt = pending_tx
             .with_required_confirmations(2)
             .get_receipt()
@@ -512,10 +525,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
     }
 
     pub async fn burn_nft(&self, token_id: U256) -> Result<bool> {
-        // Force fetch the actual nonce from the network
-        // PM and the OKX aggregator both initialize different providers and those two separate providers are carrying different nonces. So we need to fetch the actual nonce.
-        let current_nonce =
-            rpc_retry!(self.provider.get_transaction_count(self.app.wallet_address))?;
+        let current_nonce = self.get_fresh_nonce().await?;
 
         println!("Burning NFT with fresh nonce {}", current_nonce);
 

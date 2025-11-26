@@ -1,4 +1,3 @@
-use crate::rpc_retry;
 use crate::chains::{
     Chain,
     addresses::{
@@ -16,8 +15,8 @@ use eyre::{Result, eyre};
 use op_alloy_network::{EthereumWallet, Optimism, ReceiptResponse};
 use op_alloy_rpc_types::OpTransactionReceipt;
 use serde::Deserialize;
-use std::any::type_name;
-use std::env;
+use std::{any::type_name, env};
+use tokio::time::{Duration, timeout};
 
 #[derive(Debug, Clone)]
 pub struct BaseNetwork {
@@ -121,20 +120,39 @@ impl Chain for BaseNetwork {
     where
         T: SolEvent + for<'de> Deserialize<'de> + 'static,
     {
-        let receipt = pending_tx
-            .with_required_confirmations(2)
-            .get_receipt()
-            .await?;
+        // 1. Log immediately
+        let tx_hash = *pending_tx.tx_hash();
+        println!(
+            "  ⏳ Transaction broadcasted: {:?}. Waiting for receipt...",
+            tx_hash
+        );
+
+        // 2. Define Timeout
+        let wait_duration = Duration::from_secs(60);
+
+        // 3. Remove confirmations requirement and wrap in timeout
+        let receipt_result = timeout(wait_duration, pending_tx.get_receipt()).await;
+
+        let receipt = match receipt_result {
+            Ok(inner_result) => inner_result?,
+            Err(_) => {
+                return Err(eyre!(
+                    "❌ Timeout waiting for receipt for tx: {:?}. Check BaseScan.",
+                    tx_hash
+                ));
+            }
+        };
 
         let success = receipt.status();
-        let tx_hash = receipt.transaction_hash();
         let gas_used = receipt.gas_used();
+
+        println!("  ✅ Receipt found! (Success: {})", success);
 
         if !success {
             return Err(eyre!("Transaction reverted with gas used: {}", gas_used));
         }
 
-        // Decode log directly from Optimism receipt
+        // Decode log directly from Optimism receipt (Notice the .inner usage for OP)
         let maybe_log = receipt.inner.decoded_log::<T>();
         let event_name = type_name::<T>().split("::").last().unwrap_or("Unknown");
         let log = maybe_log.ok_or_else(|| eyre!("{} log event not emitted", event_name))?;
