@@ -103,7 +103,8 @@ impl StaticInactiveStrategy {
         let profit_taker_price = tick_to_price(profit_taker_tick, decimals0, decimals1)?;
 
         println!(
-            "Position setup:\n  Profit Taker: {}\n  Stop Loss: {}\n  Entry Time: {}\n  --- Starting rebalancer loop...",
+            "Position setup:\n Token ID: {} \n Profit Taker: {}\n  Stop Loss: {}\n  Entry Time: {}\n  --- Starting rebalancer loop...",
+            token_id,
             profit_taker_price,
             stop_loss_price,
             entry_time_display.format("%Y-%m-%d %H:%M:%S"),

@@ -134,8 +134,6 @@ impl Chain for ArbitrumNetwork {
         let tx_hash = receipt.transaction_hash();
         let gas_used = receipt.gas_used();
 
-        println!("Tx Hash: {:?} (Success: {})", tx_hash, success);
-
         if !success {
             return Err(eyre!("Transaction reverted with gas used: {}", gas_used));
         }

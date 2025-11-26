@@ -139,9 +139,10 @@ impl DynamicStrategy {
                     break;
                 }
                 Decision::TriggerRebalance => {
+                    let current_price = tick_to_price(current_tick, decimals0, decimals1)?;
                     println!(
-                        "♻️ Rebalance triggered at tick {}. Executing swap & remint...",
-                        current_tick
+                        "♻️ Rebalance triggered at price {}. Executing swap & remint...",
+                        current_price
                     );
 
                     // Execute the rebalance sequence
