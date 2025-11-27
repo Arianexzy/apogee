@@ -63,7 +63,10 @@ impl Web3 {
             .input(calldata.into());
         let gas = rpc_retry!(self.provider.estimate_gas(tx.clone()))?;
 
-        Ok(gas)
+        // Add a 20% buffer to the gas estimate to prevent complex routing failures
+        let gas_buffer = gas * 120 / 100;
+
+        Ok(gas_buffer)
     }
 
     async fn get_nonce(&self, wallet_address: Address) -> Result<u64> {
