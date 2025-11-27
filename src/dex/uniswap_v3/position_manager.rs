@@ -7,7 +7,7 @@ use crate::contracts::{
     {IERC20, INonfungiblePositionManager, IUniswapV3Pool},
 };
 use crate::rpc_retry;
-use crate::utils::{helpers::*, tick_math::price_to_tick};
+use crate::utils::{constants::GAS_LIMIT, helpers::*, tick_math::price_to_tick};
 use alloy::{
     network::ReceiptResponse,
     primitives::{
@@ -447,11 +447,10 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
             amount1Max: u128::MAX.into(),
         };
 
-        let gas_limit = 300_000;
         let pending_tx = rpc_retry!(
             self.nfpm
                 .collect(collect_params.clone())
-                .gas(gas_limit)
+                .gas(GAS_LIMIT)
                 .send()
         )?;
         let (tx_hash, gas_used, success, log) = self
