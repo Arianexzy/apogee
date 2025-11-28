@@ -132,7 +132,7 @@ impl DynamicStrategy {
                 }
                 Decision::TriggerStopLoss => {
                     println!(
-                        "🛑 Stop loss triggered at tick {}. Closing...",
+                        "🛑 Stop loss triggered at tick {}. Closing position...",
                         current_tick
                     );
                     pm.close_position(state.token_id).await?;
@@ -146,9 +146,10 @@ impl DynamicStrategy {
                     );
 
                     // Execute the rebalance sequence
-                    let new_token_id = Self::perform_rebalance(&state, &context).await?;
+                    let new_token_id =
+                        Self::perform_rebalance(&state, &context, current_tick).await?;
 
-                    // Update state to track the NEW position
+                    // Update state to track the new position
                     state = Self::fetch_state_from_chain(&context, new_token_id).await?;
 
                     Self::log_state(&state, &context)?;
@@ -166,11 +167,9 @@ impl DynamicStrategy {
         if should_trigger_stop_loss(is_shitcoin, current_tick, state.stop_loss_tick) {
             return Decision::TriggerStopLoss;
         }
-
         if should_trigger_rebalance(is_shitcoin, current_tick, state.rebalance_trigger_tick) {
             return Decision::TriggerRebalance;
         }
-
         Decision::Wait
     }
 
@@ -179,58 +178,73 @@ impl DynamicStrategy {
     async fn perform_rebalance<C: Chain, P: Provider<C::Network>>(
         state: &PositionState,
         ctx: &StrategyContext<'_, C, P>,
+        current_tick: I24,
     ) -> Result<U256> {
         let pm = ctx.pm;
 
-        // 1. Decrease Liquidity (Withdraw everything)
+        // 1. Withdraw & Collect
         pm.decrease_liquidity(state.token_id, state.liquidity, U256::ZERO, U256::ZERO)
             .await?;
+        let collected = pm.collect(state.token_id).await?;
 
-        // 2. Collect Fees + Principal
-        let collect_results = pm.collect(state.token_id).await?;
+        // 2. Identify the budget amount for the new liquidity position
+        let mut budget0 = collected.token0_collected;
+        let mut budget1 = collected.token1_collected;
 
-        sleep(Duration::from_secs(5)).await;
-
-        // 3. Calculate New Range
-        // Set Lower to old Mid. Keep same Width.
-        let tick_mid = (state.tick_lower + state.tick_upper) / I24::try_from(2)?;
-        let tick_mid_snapped = snap_tick(tick_mid, ctx.tick_spacing)?;
-        let tick_width = state.tick_upper - state.tick_lower;
-        let tick_width_snapped = snap_tick(tick_width, ctx.tick_spacing)?;
-
-        let new_tick_lower = tick_mid_snapped;
-        let new_tick_upper = new_tick_lower + tick_width_snapped;
-
-        // 4. Swap to re-align ratio (approx 50/50 split for the new range)
-        if ctx.is_shitcoin {
-            let amount_to_swap = collect_results.token1_collected / U256::from(2);
-            pm.swap(ctx.token1, ctx.token0, amount_to_swap).await?;
+        // 3. Swap half - only swap if there is a budget for that token
+        if budget0 > budget1 {
+            // Have token0, need token1
+            let amount_in = budget0 / U256::from(2);
+            if amount_in > U256::ZERO {
+                println!("Swapping {} Token0 -> Token1", amount_in);
+                pm.swap(ctx.token0, ctx.token1, amount_in).await?;
+                budget0 = budget0.saturating_sub(amount_in); // new max limit for Token0
+            }
         } else {
-            let amount_to_swap = collect_results.token0_collected / U256::from(2);
-            pm.swap(ctx.token0, ctx.token1, amount_to_swap).await?;
+            // Have token1, need token0
+            let amount_in = budget1 / U256::from(2);
+            if amount_in > U256::ZERO {
+                println!("Swapping {} Token1 -> Token0", amount_in);
+                pm.swap(ctx.token1, ctx.token0, amount_in).await?;
+                budget1 = budget1.saturating_sub(amount_in); // new max limit for Token1
+            }
         }
 
-        sleep(Duration::from_secs(5)).await;
+        // Wait for swap to settle
+        sleep(Duration::from_secs(3)).await;
 
-        // 5. Mint New Position
-        let bal0 = pm.get_token_balance(ctx.token0).await?;
-        let bal1 = pm.get_token_balance(ctx.token1).await?;
+        // 4. Determine input amounts
+        let balance0 = pm.get_token_balance(ctx.token0).await?;
+        let balance1 = pm.get_token_balance(ctx.token1).await?;
 
+        let (amount0_desired, amount1_desired) =
+            if collected.token0_collected > collected.token1_collected {
+                (budget0, balance1)
+            } else {
+                (balance0, budget1)
+            };
+
+        // 5. Calculate new tick range
+        let width = state.tick_upper - state.tick_lower;
+        let half_width = width / I24::try_from(2)?;
+        let new_lower = snap_tick(current_tick - half_width, ctx.tick_spacing)?;
+        let new_upper = snap_tick(current_tick + half_width, ctx.tick_spacing)?;
+
+        // 6. Mint
         let params = MintParams {
             token0: ctx.token0,
             token1: ctx.token1,
             fee: ctx.fee,
-            tickLower: new_tick_lower,
-            tickUpper: new_tick_upper,
-            amount0Desired: bal0,
-            amount1Desired: bal1,
+            tickLower: new_lower,
+            tickUpper: new_upper,
+            amount0Desired: amount0_desired,
+            amount1Desired: amount1_desired,
             amount0Min: U256::ZERO,
             amount1Min: U256::ZERO,
             recipient: ctx.app.wallet_address,
             deadline: deadline(),
         };
 
-        // This returns a MintResult, which contains the NEW Token ID.
         let mint_result = pm.rebalance_position(params).await?;
 
         // Optional: Burn the old empty NFT to keep wallet clean
