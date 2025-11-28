@@ -210,7 +210,7 @@ impl DynamicStrategy {
             pm.swap(ctx.token0, ctx.token1, amount_to_swap).await?;
         }
 
-        sleep(Duration::from_secs(10)).await;
+        sleep(Duration::from_secs(5)).await;
 
         // 5. Mint New Position
         let bal0 = pm.get_token_balance(ctx.token0).await?;

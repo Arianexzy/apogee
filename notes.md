@@ -47,3 +47,10 @@ Weth/Room: $12.00
 Weth/Sapien: $5.62
 
 Usdc/Cypr: $15.28
+
+
+Rain  Usdc  Rain   
+Usdc  Weth  Weth
+
+
+0.007925  0.00034 
