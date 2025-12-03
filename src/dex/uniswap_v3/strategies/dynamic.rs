@@ -191,20 +191,28 @@ impl DynamicStrategy {
         let mut budget0 = collected.token0_collected;
         let mut budget1 = collected.token1_collected;
 
-        // 3. Swap half - only swap if there is a budget for that token
-        if budget0 > budget1 {
-            // Have token0, need token1
+        // 3. Swap half - determine which token is the stablecoin
+        let is_token0_stable = ctx.pm.chain.stable_coins().contains(&ctx.token0);
+
+        if is_token0_stable {
+            // Need to swap token0 -> token1 (stable -> shitcoin)
             let amount_in = budget0 / U256::from(2);
             if amount_in > U256::ZERO {
-                println!("Swapping {} Token0 -> Token1", amount_in);
+                println!(
+                    "Swapping {} Token0 (stable) -> Token1 (shitcoin)",
+                    amount_in
+                );
                 pm.swap(ctx.token0, ctx.token1, amount_in).await?;
                 budget0 = budget0.saturating_sub(amount_in); // new max limit for Token0
             }
         } else {
-            // Have token1, need token0
+            // Need to swap token1 -> token0 (stable -> shitcoin)
             let amount_in = budget1 / U256::from(2);
             if amount_in > U256::ZERO {
-                println!("Swapping {} Token1 -> Token0", amount_in);
+                println!(
+                    "Swapping {} Token1 (stable) -> Token0 (shitcoin)",
+                    amount_in
+                );
                 pm.swap(ctx.token1, ctx.token0, amount_in).await?;
                 budget1 = budget1.saturating_sub(amount_in); // new max limit for Token1
             }
@@ -217,12 +225,11 @@ impl DynamicStrategy {
         let balance0 = pm.get_token_balance(ctx.token0).await?;
         let balance1 = pm.get_token_balance(ctx.token1).await?;
 
-        let (amount0_desired, amount1_desired) =
-            if collected.token0_collected > collected.token1_collected {
-                (budget0, balance1)
-            } else {
-                (balance0, budget1)
-            };
+        let (amount0_desired, amount1_desired) = if is_token0_stable {
+            (budget0, balance1)
+        } else {
+            (balance0, budget1)
+        };
 
         // 5. Calculate new tick range
         let width = state.tick_upper - state.tick_lower;
