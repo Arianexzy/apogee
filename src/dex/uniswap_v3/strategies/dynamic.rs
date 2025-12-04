@@ -116,8 +116,8 @@ impl DynamicStrategy {
         let mid_disp = tick_to_price(tick_mid_snapped, decimals0, decimals1)?;
 
         println!(
-            "Position setup:\n  Rebalance Trigger: {}\n  Stop Loss: {}\n  Mid Price: {}\n",
-            rt_disp, sl_disp, mid_disp,
+            "Position setup:\n Token ID: {}\n Rebalance Trigger: {}\n Stop Loss: {}\n Mid Price: {}\n",
+            initial_token_id, rt_disp, sl_disp, mid_disp,
         );
 
         loop {
@@ -273,11 +273,11 @@ impl DynamicStrategy {
 
     fn log_state<C: Chain, P>(state: &PositionState, ctx: &StrategyContext<C, P>) -> Result<()> {
         let sl_price = tick_to_price(state.stop_loss_tick, ctx.decimals0, ctx.decimals1)?;
-        let pt_price = tick_to_price(state.rebalance_trigger_tick, ctx.decimals0, ctx.decimals1)?;
+        let rt_price = tick_to_price(state.rebalance_trigger_tick, ctx.decimals0, ctx.decimals1)?;
 
         println!(
-            "Updated Strategy State:\n  Token ID: {}\n  Stop Loss Price: {}\n Profit Taker Price: {}",
-            state.token_id, sl_price, pt_price,
+            "Updated Strategy State:\n Token ID: {}\n Rebalance Trigger: {}\n Stop Loss: {}",
+            state.token_id, rt_price, sl_price,
         );
         Ok(())
     }
