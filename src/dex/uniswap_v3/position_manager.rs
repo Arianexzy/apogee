@@ -232,8 +232,8 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         let amount1 = log.data.amount1;
 
         println!(
-            "Position Opened Successfully - Token ID: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
-            token_id, amount0, amount1, gas_used, success
+            "Position Opened Successfully - Token ID: {}, Amount0: {}, Amount1: {}, Gas: {}",
+            token_id, amount0, amount1, gas_used,
         );
 
         Ok(MintResult {
@@ -275,8 +275,8 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         let amount1 = log.data.amount1;
 
         println!(
-            "Position Rebalanced Successfully - TX: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
-            tx_hash, amount0, amount1, gas_used, success
+            "Position Rebalanced Successfully - TX: {}, Amount0: {}, Amount1: {}, Gas: {}",
+            tx_hash, amount0, amount1, gas_used,
         );
 
         Ok(MintResult {
@@ -425,8 +425,8 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         let amount1 = log.data.amount1;
 
         println!(
-            "Decrease liquidity - Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
-            amount0, amount1, gas_used, success
+            "Decrease liquidity - Amount0: {}, Amount1: {}, Gas: {}",
+            amount0, amount1, gas_used,
         );
 
         Ok(DecreaseLiquidityResult {
@@ -462,8 +462,8 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         let token1_collected = log.data.amount1;
 
         println!(
-            "Collect fees - Token0: {}, Token1: {}, Gas: {}, Success: {}",
-            token0_collected, token1_collected, gas_used, success
+            "Collect fees - Token0: {}, Token1: {}, Gas: {}",
+            token0_collected, token1_collected, gas_used,
         );
 
         Ok(CollectFeesResult {
