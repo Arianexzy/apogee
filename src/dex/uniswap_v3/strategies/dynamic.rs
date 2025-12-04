@@ -21,7 +21,7 @@ use tokio::time::{Duration, sleep};
 ///
 /// Unlike static strategies, this does not exit to stablecoin upon triggering.
 /// Instead, it reconstructs the position around the new price center to maintain
-/// fee generation efficiency.
+/// fee generation and capitalize on Impermanent Gains.
 ///
 /// # The Rebalance Cycle
 /// When a price boundary is breached:
@@ -43,7 +43,6 @@ struct PositionState {
     tick_lower: I24,
     tick_upper: I24,
     liquidity: u128,
-    // Triggers
     stop_loss_tick: I24,
     rebalance_trigger_tick: I24,
 }
