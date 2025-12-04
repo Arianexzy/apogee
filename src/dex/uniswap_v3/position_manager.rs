@@ -232,8 +232,8 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         let amount1 = log.data.amount1;
 
         println!(
-            "Position Opened Successfully - TX: {}, Token ID: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
-            tx_hash, token_id, amount0, amount1, gas_used, success
+            "Position Opened Successfully - Token ID: {}, Amount0: {}, Amount1: {}, Gas: {}, Success: {}",
+            token_id, amount0, amount1, gas_used, success
         );
 
         Ok(MintResult {
