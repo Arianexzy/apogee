@@ -183,39 +183,28 @@ impl DynamicStrategy {
         let pm = ctx.pm;
 
         // 1. Withdraw & Collect
-        pm.decrease_liquidity(state.token_id, state.liquidity, U256::ZERO, U256::ZERO)
+        let liquidity = pm
+            .decrease_liquidity(state.token_id, state.liquidity, U256::ZERO, U256::ZERO)
             .await?;
-        let collected = pm.collect(state.token_id).await?;
+        let _ = pm.collect(state.token_id).await?;
 
         // 2. Identify the budget amount for the new liquidity position
-        let mut budget0 = collected.token0_collected;
-        let mut budget1 = collected.token1_collected;
+        let mut budget0 = liquidity.amount0;
+        let mut budget1 = liquidity.amount1;
 
         // 3. Swap half - determine which token is the stablecoin
         let is_token0_stable = ctx.pm.chain.stable_coins().contains(&ctx.token0);
 
-        if is_token0_stable {
-            // Need to swap token0 -> token1 (stable -> shitcoin)
-            let amount_in = budget0 / U256::from(2);
-            if amount_in > U256::ZERO {
-                println!(
-                    "Swapping {} Token0 (stable) -> Token1 (shitcoin)",
-                    amount_in
-                );
-                pm.swap(ctx.token0, ctx.token1, amount_in).await?;
-                budget0 = budget0.saturating_sub(amount_in); // new max limit for Token0
-            }
+        let (from_token, to_token, budget) = if is_token0_stable {
+            (ctx.token0, ctx.token1, &mut budget0)
         } else {
-            // Need to swap token1 -> token0 (stable -> shitcoin)
-            let amount_in = budget1 / U256::from(2);
-            if amount_in > U256::ZERO {
-                println!(
-                    "Swapping {} Token1 (stable) -> Token0 (shitcoin)",
-                    amount_in
-                );
-                pm.swap(ctx.token1, ctx.token0, amount_in).await?;
-                budget1 = budget1.saturating_sub(amount_in); // new max limit for Token1
-            }
+            (ctx.token1, ctx.token0, &mut budget1)
+        };
+
+        let amount_in = *budget / U256::from(2);
+        if amount_in > U256::ZERO {
+            pm.swap(from_token, to_token, amount_in).await?;
+            *budget = budget.saturating_sub(amount_in);
         }
 
         // Wait for swap to settle
