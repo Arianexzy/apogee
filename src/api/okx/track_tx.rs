@@ -159,7 +159,7 @@ impl TrackTxManager {
         match result.status {
             TxStatus::NotFound => {
                 println!(
-                    "Transaction not found or still processing (Attempt {}/{})",
+                    "Transaction still processing (Attempt {}/{})",
                     attempt, max_attempts
                 );
             }
@@ -221,8 +221,8 @@ impl TrackTxManager {
 
 impl TrackTxResult {
     fn from_data(tx_data: TrackTxData) -> Self {
-      let binding = "unknown".to_string();
-      let status_str = tx_data.status.as_ref().unwrap_or(&binding);
+        let binding = "unknown".to_string();
+        let status_str = tx_data.status.as_ref().unwrap_or(&binding);
         let status = match status_str.as_str() {
             "pending" => TxStatus::Pending,
             "success" => TxStatus::Success,
