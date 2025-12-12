@@ -151,7 +151,7 @@ impl StaticInactiveStrategy {
 
                 Decision::EnableProfitTaker => {
                     if let StrategyState::Active { .. } = state {
-                        println!("🎒 Sufficient price drop (25% depth). Profit taking ENABLED.");
+                        println!("🎯 Sufficient price drop (25% depth). Profit taking ENABLED.");
                         state = StrategyState::Active {
                             profit_taking_enabled: true,
                         };
