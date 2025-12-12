@@ -13,27 +13,43 @@ use alloy::{
 use eyre::Result;
 use tokio::time::{Duration, sleep};
 
-/// Executes a "Limit Order" style inactive strategy.
+/// Executes a depth-dependent limit order strategy.
 ///
-/// Designed for out-of-range positions (e.g., a buy order placed below current price).
-/// The strategy remains dormant until the price crosses into the position's range, hence the name.
+/// Designed for out-of-range positions placed below the current price (holding 100% stablecoin).
+/// The strategy monitors price movements to enter a position during a drawdown and exits
+/// only after specific depth conditions are met.
+///
+/// # Depth Mechanism
+/// Unlike a standard limit order, this strategy enforces a **minimum price penetration** requirement.
+/// The `profit_taker_price` acts as both the entry point and the exit target. However, the exit
+/// logic is disabled until the price drops significantly into the range (defined as 25% of the
+/// range width). This ensures the position accumulates sufficient tokens before attempting to sell
+/// on a rebound.
 ///
 /// # Logic Flow
-/// 1. **Idle Phase:** Polls the current tick. No action is taken until the price crosses
-///    the `profit_taker_tick` (which acts as the activation trigger).
-/// 2. **Active Phase:** Once activated, the strategy acts like a standard position manager:
-///    - Enforces Stop Loss logic.
-///    - Enforces a minimum duration hold (to avoid immediate chop-out).
-///    - Checks for Take Profit conditions after the minimum duration.
+/// 1. **Idle State:**
+///    - The position remains active on-chain but logically idle in the script.
+///    - The script polls the current tick until the price drops below `profit_taker_tick`.
+///
+/// 2. **Active State (Profit Taking Disabled):**
+///    - The price has entered the range; the position is converting stablecoin to the target token.
+///    - **Stop Loss:** Active. If the price drops below `stop_loss_tick`, the position closes immediately to limit losses.
+///    - **Profit Taker:** Disabled. If the price rebounds above `profit_taker_tick` before reaching the depth threshold, the position remains open.
+///
+/// 3. **Active State (Profit Taking Enabled):**
+///    - The price has dropped below the `enable_profit_tick` (calculated as 25% depth into the range).
+///    - The internal state updates `profit_taking_enabled` to `true`.
+///
+/// 4. **Exit Execution:**
+///    - **Rebound:** If the price rises back to `profit_taker_tick` AND `profit_taking_enabled` is true, the position closes (Profit).
+///    - **Stop Loss:** If the price continues to fall below `stop_loss_tick`, the position closes (Loss Mitigation).
 ///
 /// # Arguments
-/// * `stop_loss_price` - The price at which to bail if the trade goes wrong after activation.
-/// * `profit_taker_price` - The activation price (limit price) for the order.
+/// * `profit_taker_price` - The upper bound of the range. Acts as the entry trigger and the target exit price for a rebound.
+/// * `stop_loss_price` - The lower bound of the range. Acts as the hard floor to close the position if the price collapses.
 ///
-/// # Notes
-/// The goal of this strategy is focus on minimizing Impermanent Loss by not immediately taking it
-/// on, but rather wait for a drawdown to increase odds of a bounce back so the position will stop
-/// out back at the top of the range.
+/// # Goal
+/// To systematically enter a position during high volatility and capture fees/price appreciation on a mean-reverting bounce, while preventing premature exits on shallow price movements.
 
 enum StrategyState {
     /// Waiting for price to cross range
