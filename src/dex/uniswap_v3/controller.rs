@@ -7,6 +7,7 @@ use crate::dex::uniswap_v3::{
         static_inactive::StaticInactiveStrategy,
     },
 };
+use crate::utils::helpers::determine_shitcoin;
 use alloy::{
     primitives::{Address, U256},
     providers::Provider,
@@ -74,6 +75,11 @@ where
 
     pub async fn burn_nft(&self, token_id: U256) -> Result<()> {
         self.pm().burn_nft(token_id).await?;
+        Ok(())
+    }
+
+    pub async fn collect_fees(&self, token_id: U256) -> Result<()> {
+        self.pm().collect_fees_and_swap_to_usdc(token_id).await?;
         Ok(())
     }
 

@@ -75,6 +75,11 @@ pub enum LPCommands {
         token_id: U256,
     },
 
+    CollectFees {
+        #[arg(long)]
+        token_id: U256,
+    },
+
     OpenPosition {
         #[arg(long, help = "First token address")]
         token0: Address,
@@ -224,6 +229,10 @@ impl LPCommands {
 
             LPCommands::BurnNft { token_id } => {
                 controller.burn_nft(token_id).await?;
+            }
+
+            LPCommands::CollectFees { token_id } => {
+                controller.collect_fees(token_id).await?;
             }
 
             LPCommands::OpenPosition {

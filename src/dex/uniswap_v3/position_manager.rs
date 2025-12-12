@@ -549,6 +549,16 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         Ok(true)
     }
 
+    pub async fn collect_fees_and_swap_to_usdc(&self, token_id: U256) -> Result<()> {
+        self.collect(token_id).await?;
+        let (token0, token1, _, _, _) = self.get_position(token_id).await?;
+        let stable_coins = self.chain.stable_coins();
+        let shitcoin = determine_shitcoin(stable_coins, token0, token1);
+
+        self.swap_all_to_usdc_from(shitcoin).await?;
+        Ok(())
+    }
+
     pub async fn calculate_fees(&self, token_id: U256) -> Result<()> {
         let collect_params = INonfungiblePositionManager::CollectParams {
             tokenId: token_id,
