@@ -10,9 +10,8 @@ use alloy::{
     primitives::{Address, U256, aliases::I24},
     providers::Provider,
 };
-use chrono::{DateTime, Utc};
 use eyre::Result;
-use tokio::time::{Duration, Instant, sleep};
+use tokio::time::{Duration, sleep};
 
 /// Executes a "Limit Order" style inactive strategy.
 ///
@@ -40,7 +39,7 @@ enum StrategyState {
     /// Waiting for price to cross range
     Idle,
     /// Position is activated. Holds activation time
-    Active { start_time: Instant },
+    Active { profit_taking_enabled: bool },
 }
 
 enum Decision {
@@ -48,6 +47,8 @@ enum Decision {
     Wait,
     /// Switch from Idle to Active
     ActivatePosition,
+    /// Price dipped low enough to justify closing on a rebound
+    EnableProfitTaker,
     /// Exit strategy
     CloseAndExit { reason: &'static str },
 }
@@ -56,7 +57,7 @@ struct StrategyContext {
     is_shitcoin: bool,
     stop_loss_tick: I24,
     profit_taker_tick: I24,
-    min_duration: Duration,
+    enable_profit_tick: I24,
 }
 
 pub struct StaticInactiveStrategy;
@@ -97,17 +98,26 @@ impl StaticInactiveStrategy {
             determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper)
         };
 
+        // --- Calculate Enable Profit Taker Tick ---
+        let total_range = (profit_taker_tick - stop_loss_tick).abs();
+        let penetration_depth = total_range / I24::try_from(4)?; // 25% depth
+
+        let enable_profit_tick = if is_shitcoin_token0 {
+            // Price drops (Tick drops). Target is LOWER than entry.
+            profit_taker_tick - penetration_depth
+        } else {
+            // Price drops (Tick rises). Target is HIGHER than entry.
+            profit_taker_tick + penetration_depth
+        };
+
         // --- Logging ---
-        let entry_time_display: DateTime<Utc> = Utc::now();
         let stop_loss_price = tick_to_price(stop_loss_tick, decimals0, decimals1)?;
         let profit_taker_price = tick_to_price(profit_taker_tick, decimals0, decimals1)?;
+        let enable_profit_price = tick_to_price(enable_profit_tick, decimals0, decimals1)?;
 
         println!(
-            "Position setup:\n Token ID: {} \n Profit Taker: {}\n  Stop Loss: {}\n  Entry Time: {}\n  --- Starting rebalancer loop...",
-            token_id,
-            profit_taker_price,
-            stop_loss_price,
-            entry_time_display.format("%Y-%m-%d %H:%M:%S"),
+            "Position setup:\n Token ID: {} \n Profit Taker: {}\n  Stop Loss: {}\n  Enable Profit Price: {}\n  --- Starting rebalancer loop...",
+            token_id, profit_taker_price, stop_loss_price, enable_profit_price,
         );
 
         // --- Initialize State and Context ---
@@ -117,7 +127,7 @@ impl StaticInactiveStrategy {
             is_shitcoin: is_shitcoin_token0,
             stop_loss_tick,
             profit_taker_tick,
-            min_duration: Duration::from_secs(MIN_DURATION_SECS),
+            enable_profit_tick,
         };
 
         loop {
@@ -130,13 +140,24 @@ impl StaticInactiveStrategy {
                 Decision::Wait => {
                     // Do nothing, continue to sleep
                 }
+
                 Decision::ActivatePosition => {
                     println!("Price crossed threshold. Rebalancer ACTIVATED.");
                     // State transition to Active
                     state = StrategyState::Active {
-                        start_time: Instant::now(),
+                        profit_taking_enabled: false,
                     }
                 }
+
+                Decision::EnableProfitTaker => {
+                    if let StrategyState::Active { .. } = state {
+                        println!("🎒 Sufficient price drop (25% depth). Profit taking ENABLED.");
+                        state = StrategyState::Active {
+                            profit_taking_enabled: true,
+                        };
+                    }
+                }
+
                 Decision::CloseAndExit { reason } => {
                     println!("🚨{} triggered. Closing position...", reason);
                     pm.close_position(token_id).await?;
@@ -173,24 +194,40 @@ impl StaticInactiveStrategy {
             }
 
             // If active, check stop loss and profit taker
-            StrategyState::Active { start_time } => {
-                // Check stop loss
+            StrategyState::Active {
+                profit_taking_enabled,
+            } => {
+                // Check stop loss (Always active)
                 if should_trigger_stop_loss(ctx.is_shitcoin, current_tick, ctx.stop_loss_tick) {
                     return Decision::CloseAndExit {
                         reason: "Stop Loss",
                     };
                 }
 
-                // Check minimum duration
-                if start_time.elapsed() < ctx.min_duration {
-                    return Decision::Wait;
+                // Check if price has dipped low enough to activate profit taking
+                if !profit_taking_enabled {
+                    let deep_enough = if ctx.is_shitcoin {
+                        current_tick <= ctx.enable_profit_tick
+                    } else {
+                        current_tick >= ctx.enable_profit_tick
+                    };
+
+                    if deep_enough {
+                        return Decision::EnableProfitTaker;
+                    }
                 }
 
-                // Check profit taker (only after duration)
-                if should_trigger_rebalance(ctx.is_shitcoin, current_tick, ctx.profit_taker_tick) {
-                    return Decision::CloseAndExit {
-                        reason: "Profit Taker",
-                    };
+                // Check profit taker (only if price has dipped low enough)
+                if *profit_taking_enabled {
+                    if should_trigger_rebalance(
+                        ctx.is_shitcoin,
+                        current_tick,
+                        ctx.profit_taker_tick,
+                    ) {
+                        return Decision::CloseAndExit {
+                            reason: "Profit Taker",
+                        };
+                    }
                 }
 
                 Decision::Wait
