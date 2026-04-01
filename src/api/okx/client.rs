@@ -1,6 +1,6 @@
 use crate::api::okx::utils::{config::OkxConfig, helpers};
 use eyre::Result;
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 
 #[derive(Deserialize)]
 struct ApiResponse<T> {
@@ -25,7 +25,7 @@ impl OkxClient {
     pub async fn get<T, P>(&self, endpoint: &str, params: &P) -> Result<T>
     where
         T: DeserializeOwned,
-        P: Serialize + QueryStringBuilder,
+        P: QueryStringBuilder,
     {
         let raw_response = self.send_request(endpoint, params).await?;
 
@@ -51,7 +51,7 @@ impl OkxClient {
     pub async fn get_optional<T, P>(&self, endpoint: &str, params: &P) -> Result<Option<T>>
     where
         T: DeserializeOwned,
-        P: Serialize + QueryStringBuilder,
+        P: QueryStringBuilder,
     {
         #[derive(Deserialize)]
         struct OptionalResponse<T> {
@@ -80,21 +80,27 @@ impl OkxClient {
 
     async fn send_request<P>(&self, endpoint: &str, params: &P) -> Result<String>
     where
-        P: Serialize + QueryStringBuilder,
+        P: QueryStringBuilder,
     {
         let path = format!("dex/aggregator/{}", endpoint);
-        let request_path = format!("/api/v5/{}", path);
-        let url = format!("{}{}", self.config.base_url, path);
+        let request_path = format!("/api/v6/{}", path);
+        let base_url = format!("{}{}", self.config.base_url, path);
 
         let query_string = params.build_query_string()?;
         let headers = self
             .config
             .get_headers("GET", &request_path, Some(&query_string))?;
 
+        // Use the SAME query string for both signature and request
+        let url = if query_string.is_empty() {
+            base_url
+        } else {
+            format!("{}?{}", base_url, query_string)
+        };
+
         let response = self
             .client
             .get(&url)
-            .query(params)
             .headers(helpers::headers_to_reqwest(headers)?)
             .send()
             .await?;
