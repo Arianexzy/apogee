@@ -1,4 +1,4 @@
-use crate::utils::{constants::SLIPPAGE, helpers::convert_string_address_to_alloy_address};
+use crate::utils::constants::SLIPPAGE;
 use alloy::{primitives::Address, signers::local::PrivateKeySigner};
 use eyre::{Result, eyre};
 use std::{env, path::PathBuf};
@@ -15,8 +15,8 @@ pub struct AppConfig {
 impl AppConfig {
     pub fn new() -> Result<Self> {
         println!("Loading config...");
-        let wallet_address = Self::get_wallet_address()?;
         let signer = Self::load_signer()?;
+        let wallet_address = signer.address();
         let slippage = Self::get_slippage();
 
         Ok(Self {
@@ -24,12 +24,6 @@ impl AppConfig {
             signer,
             slippage,
         })
-    }
-
-    fn get_wallet_address() -> Result<Address> {
-        let wallet = env::var("APOGEE_WALLET_ADDRESS")
-            .map_err(|_| eyre!("APOGEE_WALLET_ADDRESS is not set"));
-        convert_string_address_to_alloy_address(wallet?)
     }
 
     fn load_signer() -> Result<Signer> {
