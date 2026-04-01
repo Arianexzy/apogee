@@ -4,19 +4,14 @@ use super::{
 };
 use alloy::primitives::{Address, U256};
 use eyre::Result;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::{collections::HashMap, sync::Arc};
 
-#[derive(Serialize)]
 pub struct SwapParams {
-    #[serde(rename = "chainIndex")]
     chain_index: String,
-    #[serde(rename = "fromTokenAddress")]
     from_token: String,
-    #[serde(rename = "toTokenAddress")]
     to_token: String,
     amount: String,
-    #[serde(rename = "userWalletAddress")]
     wallet_address: String,
     slippage: String,
 }
@@ -29,7 +24,7 @@ impl QueryStringBuilder for SwapParams {
             ("toTokenAddress", &self.to_token),
             ("amount", &self.amount),
             ("userWalletAddress", &self.wallet_address),
-            ("slippage", &self.slippage),
+            ("slippagePercent", &self.slippage),
         ]))
     }
 }
