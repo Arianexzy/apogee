@@ -18,8 +18,9 @@ use alloy::{
 };
 use eyre::{Result, bail, eyre};
 use serde::Deserialize;
+use std::env;
 use std::sync::Arc;
-use tokio::time::{Duration, sleep};
+use tokio::time::{Duration, sleep, timeout};
 
 #[derive(Debug, Deserialize)]
 struct CoinGeckoResponse {
@@ -361,7 +362,7 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
             positions.token0,
             positions.token1,
         );
-        let (token_to_swap, _amount_to_swap) = if shitcoin == positions.token0 {
+        let (token_to_swap, amount_to_swap) = if shitcoin == positions.token0 {
             (shitcoin, collect_result.token0_collected)
         } else if shitcoin == positions.token1 {
             (shitcoin, collect_result.token1_collected)
@@ -373,7 +374,16 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
                 positions.token1
             );
         };
-        self.swap_all_to_usdc_from(token_to_swap).await?;
+
+        // Only swap if there's actually something to swap
+        if amount_to_swap > U256::ZERO {
+            self.swap_all_to_usdc_from(token_to_swap).await?;
+        } else {
+            println!(
+                "Skipping swap for {} - zero balance collected",
+                token_to_swap
+            );
+        }
 
         sleep(Duration::from_secs(2)).await;
 
@@ -488,7 +498,10 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
 
     pub async fn swap_all_to_usdc_from(&self, from_token: Address) -> Result<()> {
         // Use USDT for BNB chain
-        let bnb_chain_id = 56;
+        let bnb_chain_id: u64 = env::var("BNB_CHAIN_ID")
+            .expect("BNB_CHAIN_ID is not set")
+            .parse()
+            .expect("Invalid BNB_CHAIN_ID");
         let to_token = if self.chain.id() == bnb_chain_id {
             BNB_USDT_ADDRESS
         } else {
@@ -496,6 +509,12 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
         };
 
         let from_token_balance = self.get_token_balance(from_token).await?;
+
+        if from_token_balance == U256::ZERO {
+            println!("Skipping swap - zero balance for token {}", from_token);
+            return Ok(());
+        }
+
         Ok(self
             .execute_swap(from_token, to_token, from_token_balance)
             .await?)
@@ -528,20 +547,31 @@ impl<C: Chain, P: Provider<C::Network>> PositionManager<C, P> {
 
         println!("Burning NFT with fresh nonce {}", current_nonce);
 
-        // Explicitly set the nonce on the transaction builder
         let pending_tx = rpc_retry!(self.nfpm.burn(token_id).nonce(current_nonce).send())?;
 
-        let receipt = pending_tx
-            .with_required_confirmations(2)
-            .get_receipt()
-            .await?;
+        let tx_hash = *pending_tx.tx_hash();
+        println!("  ⏳ Burn tx broadcasted: {:?}. Waiting for receipt...", tx_hash);
+
+        // Use timeout like process_transaction does
+        let wait_duration = Duration::from_secs(60);
+        let receipt_result = timeout(wait_duration, pending_tx.get_receipt()).await;
+
+        let receipt = match receipt_result {
+            Ok(inner_result) => inner_result?,
+            Err(_) => {
+                return Err(eyre!(
+                    "❌ Timeout waiting for burn receipt. Check BNBScan: {:?}",
+                    tx_hash
+                ));
+            }
+        };
 
         if !receipt.status() {
             return Err(eyre!("Failed to burn NFT Position {}", token_id));
         }
 
         println!(
-            "NFT Position {} burned successfully. TX: {}",
+            "  ✅ NFT Position {} burned successfully. TX: {}",
             token_id,
             receipt.transaction_hash()
         );
