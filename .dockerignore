@@ -1,3 +1,7 @@
-fly.toml
+.env
 .git/
-target
+archive/
+keystore/
+notes.md
+rust-toolchain.toml
+target/
