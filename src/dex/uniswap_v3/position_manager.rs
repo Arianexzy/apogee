@@ -174,7 +174,7 @@ where
             amount0Min: params.amount0_min,
             amount1Min: params.amount1_min,
             recipient: self.wallet,
-            deadline: deadline_after(TRANSACTION_DEADLINE),
+            deadline: deadline_after(TRANSACTION_DEADLINE)?,
         };
         let pending = self.reader.nfpm.mint(contract_params).send().await?;
         let event = wait_for_event::<C::Network, IncreaseLiquidity>(
@@ -231,7 +231,7 @@ where
             liquidity,
             amount0Min: U256::ZERO,
             amount1Min: U256::ZERO,
-            deadline: deadline_after(TRANSACTION_DEADLINE),
+            deadline: deadline_after(TRANSACTION_DEADLINE)?,
         };
         let call = self.reader.nfpm.decreaseLiquidity(params);
         let gas = call.estimate_gas().await?;

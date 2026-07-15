@@ -15,7 +15,7 @@ Apogee is a Rust CLI for inspecting Uniswap V3 pools, managing concentrated-liqu
 
 ## Install
 
-Rust 1.95 is pinned in `rust-toolchain.toml` (the minimum required by the current Alloy ecosystem).
+Rust 1.95 is pinned in `rust-toolchain.toml` for a reproducible Alloy 2 toolchain.
 
 ```bash
 cp .env.example .env
@@ -44,7 +44,7 @@ Transaction commands use:
 
 ```text
 APOGEE_KEYSTORE_NAME=apogee
-APOGEE_KEYSTORE_PASSWORD=...
+BANANA=...                        # keystore password
 APOGEE_WALLET_ADDRESS=0x...     # optional signer-address assertion
 APOGEE_SLIPPAGE_PERCENT=0.5     # 0.5%, valid range 0.01-5.00
 ```
@@ -153,7 +153,7 @@ cargo test --locked --all-targets
 cargo build --locked --release
 ```
 
-Tests are offline and do not require funded wallets, RPC endpoints, or API credentials. They cover CLI parsing, configuration validation, keystore safety, chain checks with Alloy mock transport, OKX signing/parsing, math, asset classification, retries, and strategy state transitions.
+Tests are offline and do not require funded wallets, RPC endpoints, or API credentials. They cover CLI parsing, configuration validation, keystore safety and legacy compatibility, Alloy receipt shapes, chain checks with mock transport, OKX signing/parsing, math, asset classification, retries, and strategy state transitions.
 
 ## Docker and Fly.io
 

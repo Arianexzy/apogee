@@ -9,7 +9,6 @@ use alloy::{
 };
 use eyre::{Result, eyre};
 use op_alloy::rpc_types::OpTransactionReceipt;
-use serde::Deserialize;
 use tokio::time::timeout;
 
 use crate::chains::ReceiptPolicy;
@@ -26,76 +25,10 @@ pub struct TransactionEvent<T> {
     pub log: Log<T>,
 }
 
-pub trait DecodableReceipt {
-    fn succeeded(&self) -> bool;
-    fn transaction_hash(&self) -> B256;
-    fn gas_used(&self) -> u64;
+pub trait DecodableReceipt: ReceiptResponse {
     fn decoded_event<T>(&self) -> Option<Log<T>>
     where
-        T: SolEvent + for<'de> Deserialize<'de> + 'static;
-}
-
-impl DecodableReceipt for TransactionReceipt {
-    fn succeeded(&self) -> bool {
-        ReceiptResponse::status(self)
-    }
-
-    fn transaction_hash(&self) -> B256 {
-        ReceiptResponse::transaction_hash(self)
-    }
-
-    fn gas_used(&self) -> u64 {
-        ReceiptResponse::gas_used(self)
-    }
-
-    fn decoded_event<T>(&self) -> Option<Log<T>>
-    where
-        T: SolEvent + for<'de> Deserialize<'de> + 'static,
-    {
-        self.decoded_log::<T>()
-    }
-}
-
-impl DecodableReceipt for AnyTransactionReceipt {
-    fn succeeded(&self) -> bool {
-        ReceiptResponse::status(self)
-    }
-
-    fn transaction_hash(&self) -> B256 {
-        ReceiptResponse::transaction_hash(self)
-    }
-
-    fn gas_used(&self) -> u64 {
-        ReceiptResponse::gas_used(self)
-    }
-
-    fn decoded_event<T>(&self) -> Option<Log<T>>
-    where
-        T: SolEvent + for<'de> Deserialize<'de> + 'static,
-    {
-        self.0.inner.decoded_log::<T>()
-    }
-}
-
-impl DecodableReceipt for OpTransactionReceipt {
-    fn succeeded(&self) -> bool {
-        ReceiptResponse::status(self)
-    }
-
-    fn transaction_hash(&self) -> B256 {
-        ReceiptResponse::transaction_hash(self)
-    }
-
-    fn gas_used(&self) -> u64 {
-        ReceiptResponse::gas_used(self)
-    }
-
-    fn decoded_event<T>(&self) -> Option<Log<T>>
-    where
-        T: SolEvent + for<'de> Deserialize<'de> + 'static,
-    {
-        self.inner.decoded_log::<T>()
-    }
+        T: SolEvent;
 }
 
 pub async fn wait_for_receipt<N>(
@@ -106,30 +39,8 @@ where
     N: Network,
     N::ReceiptResponse: DecodableReceipt,
 {
-    let broadcast_hash = *pending.tx_hash();
-    tracing::info!(tx_hash = %broadcast_hash, "transaction broadcast");
-
-    let receipt = timeout(
-        policy.timeout,
-        pending
-            .with_required_confirmations(policy.confirmations)
-            .get_receipt(),
-    )
-    .await
-    .map_err(|_| eyre!("timed out waiting for transaction receipt: {broadcast_hash}"))??;
-
-    if !receipt.succeeded() {
-        return Err(eyre!(
-            "transaction reverted: {} (gas used: {})",
-            DecodableReceipt::transaction_hash(&receipt),
-            DecodableReceipt::gas_used(&receipt)
-        ));
-    }
-
-    Ok(TransactionOutcome {
-        tx_hash: DecodableReceipt::transaction_hash(&receipt),
-        gas_used: DecodableReceipt::gas_used(&receipt),
-    })
+    let receipt = confirmed_receipt(pending, policy).await?;
+    Ok(transaction_outcome(&receipt))
 }
 
 pub async fn wait_for_event<N, T>(
@@ -139,7 +50,54 @@ pub async fn wait_for_event<N, T>(
 where
     N: Network,
     N::ReceiptResponse: DecodableReceipt,
-    T: SolEvent + for<'de> Deserialize<'de> + 'static,
+    T: SolEvent,
+{
+    let receipt = confirmed_receipt(pending, policy).await?;
+    let event_name = type_name::<T>().rsplit("::").next().unwrap_or("event");
+    let log = receipt
+        .decoded_event::<T>()
+        .ok_or_else(|| eyre!("transaction did not emit expected {event_name} event"))?;
+
+    Ok(TransactionEvent {
+        outcome: transaction_outcome(&receipt),
+        log,
+    })
+}
+
+impl DecodableReceipt for TransactionReceipt {
+    fn decoded_event<T>(&self) -> Option<Log<T>>
+    where
+        T: SolEvent,
+    {
+        self.decoded_log::<T>()
+    }
+}
+
+impl DecodableReceipt for AnyTransactionReceipt {
+    fn decoded_event<T>(&self) -> Option<Log<T>>
+    where
+        T: SolEvent,
+    {
+        self.0.inner.decoded_log::<T>()
+    }
+}
+
+impl DecodableReceipt for OpTransactionReceipt {
+    fn decoded_event<T>(&self) -> Option<Log<T>>
+    where
+        T: SolEvent,
+    {
+        self.inner.decoded_log::<T>()
+    }
+}
+
+async fn confirmed_receipt<N>(
+    pending: PendingTransactionBuilder<N>,
+    policy: ReceiptPolicy,
+) -> Result<N::ReceiptResponse>
+where
+    N: Network,
+    N::ReceiptResponse: DecodableReceipt,
 {
     let broadcast_hash = *pending.tx_hash();
     tracing::info!(tx_hash = %broadcast_hash, "transaction broadcast");
@@ -153,26 +111,22 @@ where
     .await
     .map_err(|_| eyre!("timed out waiting for transaction receipt: {broadcast_hash}"))??;
 
-    if !receipt.succeeded() {
+    if !ReceiptResponse::status(&receipt) {
         return Err(eyre!(
             "transaction reverted: {} (gas used: {})",
-            DecodableReceipt::transaction_hash(&receipt),
-            DecodableReceipt::gas_used(&receipt)
+            ReceiptResponse::transaction_hash(&receipt),
+            ReceiptResponse::gas_used(&receipt)
         ));
     }
 
-    let event_name = type_name::<T>().rsplit("::").next().unwrap_or("event");
-    let log = receipt
-        .decoded_event::<T>()
-        .ok_or_else(|| eyre!("transaction did not emit expected {event_name} event"))?;
+    Ok(receipt)
+}
 
-    Ok(TransactionEvent {
-        outcome: TransactionOutcome {
-            tx_hash: DecodableReceipt::transaction_hash(&receipt),
-            gas_used: DecodableReceipt::gas_used(&receipt),
-        },
-        log,
-    })
+fn transaction_outcome(receipt: &impl DecodableReceipt) -> TransactionOutcome {
+    TransactionOutcome {
+        tx_hash: ReceiptResponse::transaction_hash(receipt),
+        gas_used: ReceiptResponse::gas_used(receipt),
+    }
 }
 
 #[cfg(test)]
@@ -230,7 +184,7 @@ mod tests {
     }
 
     fn assert_decodable_receipt(receipt: &impl DecodableReceipt) {
-        assert!(receipt.succeeded());
+        assert!(receipt.status());
         assert_eq!(
             receipt.transaction_hash(),
             b256!("1111111111111111111111111111111111111111111111111111111111111111")

@@ -2,9 +2,11 @@ use std::{
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
+    time::SystemTime,
 };
 
 use alloy::{hex, signers::local::PrivateKeySigner};
+use chrono::{DateTime, SecondsFormat, Utc};
 use clap::Subcommand;
 use eyre::{Context, Result};
 use rand::{Rng, thread_rng};
@@ -157,17 +159,16 @@ impl KeystoreService {
     }
 
     pub fn list(&self) -> Result<Vec<String>> {
-        let mut names = fs::read_dir(&self.dir)?
-            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
-            .filter(|path| {
-                path.extension().and_then(|extension| extension.to_str()) == Some("json")
-            })
-            .filter_map(|path| {
-                path.file_stem()
-                    .and_then(|stem| stem.to_str())
-                    .map(ToOwned::to_owned)
-            })
-            .collect::<Vec<_>>();
+        let mut names = Vec::new();
+        for entry in fs::read_dir(&self.dir)? {
+            let path = entry?.path();
+            if path.extension().and_then(|extension| extension.to_str()) != Some("json") {
+                continue;
+            }
+            if let Some(name) = path.file_stem().and_then(|stem| stem.to_str()) {
+                names.push(name.to_owned());
+            }
+        }
         names.sort_unstable();
         Ok(names)
     }
@@ -188,7 +189,7 @@ impl KeystoreService {
         let created = metadata
             .created()
             .or_else(|_| metadata.modified())
-            .map(|time| format!("{time:?}"))
+            .map(format_system_time)
             .unwrap_or_else(|_| "unknown".to_string());
         Ok(KeystoreInfo {
             address: address.to_string(),
@@ -216,7 +217,11 @@ fn prompt_private_key() -> Result<String> {
 fn prompt_password() -> Result<String> {
     print!("Keystore password: ");
     io::stdout().flush()?;
-    Ok(rpassword::read_password()?.trim().to_string())
+    Ok(rpassword::read_password()?)
+}
+
+fn format_system_time(time: SystemTime) -> String {
+    DateTime::<Utc>::from(time).to_rfc3339_opts(SecondsFormat::Secs, true)
 }
 
 fn confirm_delete(name: &str) -> Result<bool> {
@@ -258,6 +263,7 @@ fn replace_file(source: &Path, target: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use std::str::FromStr;
+    use std::time::UNIX_EPOCH;
 
     use tempfile::tempdir;
 
@@ -291,6 +297,11 @@ mod tests {
             service.info("wallet_01").expect("replacement info").address,
             replacement.to_string()
         );
+    }
+
+    #[test]
+    fn formats_keystore_timestamps_as_utc_rfc3339() {
+        assert_eq!(format_system_time(UNIX_EPOCH), "1970-01-01T00:00:00Z");
     }
 
     #[test]

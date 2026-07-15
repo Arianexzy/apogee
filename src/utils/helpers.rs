@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use alloy::primitives::{Address, U256, aliases::I24};
-use eyre::Result;
+use eyre::{Result, eyre};
 use thiserror::Error;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -57,9 +57,16 @@ pub enum PairError {
     NoReferenceAsset,
 }
 
-#[must_use]
-pub fn deadline_after(duration: Duration) -> U256 {
-    U256::from(chrono::Utc::now().timestamp() + duration.as_secs() as i64)
+pub fn deadline_after(duration: Duration) -> Result<U256> {
+    let seconds = i64::try_from(duration.as_secs())
+        .map_err(|_| eyre!("transaction deadline duration is too large"))?;
+    let deadline = chrono::Utc::now()
+        .timestamp()
+        .checked_add(seconds)
+        .ok_or_else(|| eyre!("transaction deadline timestamp overflowed"))?;
+    let deadline = u64::try_from(deadline)
+        .map_err(|_| eyre!("transaction deadline precedes the Unix epoch"))?;
+    Ok(U256::from(deadline))
 }
 
 #[must_use]
@@ -136,5 +143,10 @@ mod tests {
             AssetPair::classify(&assets, VOLATILE, Address::ZERO),
             Err(PairError::NoReferenceAsset)
         );
+    }
+
+    #[test]
+    fn rejects_unrepresentable_transaction_deadlines() {
+        assert!(deadline_after(Duration::MAX).is_err());
     }
 }

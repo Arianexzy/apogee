@@ -59,12 +59,12 @@ impl Chain for EthereumNetwork {
     }
 
     fn http_provider(self) -> impl Provider<Self::Network> {
-        ProviderBuilder::new_with_network::<Self::Network>().connect_http(self.http_rpc_url.clone())
+        ProviderBuilder::new_with_network::<Self::Network>().connect_http(self.http_rpc_url)
     }
 
     fn write_provider(self, signer: Signer) -> impl Provider<Self::Network> {
         ProviderBuilder::new_with_network::<Self::Network>()
             .wallet(EthereumWallet::from(signer))
-            .connect_http(self.http_rpc_url.clone())
+            .connect_http(self.http_rpc_url)
     }
 }
