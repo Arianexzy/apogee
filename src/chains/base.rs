@@ -1,7 +1,10 @@
 use std::time::Duration;
 
-use alloy::providers::{Provider, ProviderBuilder};
-use op_alloy_network::{EthereumWallet, Optimism};
+use alloy::{
+    network::EthereumWallet,
+    providers::{Provider, ProviderBuilder},
+};
+use op_alloy::network::Optimism;
 
 use crate::{
     chains::{

@@ -1,16 +1,14 @@
 use std::any::type_name;
 
 use alloy::{
-    network::Network,
+    network::{AnyTransactionReceipt, Network, ReceiptResponse},
     primitives::{B256, Log},
     providers::PendingTransactionBuilder,
+    rpc::types::TransactionReceipt,
     sol_types::SolEvent,
 };
-use alloy_network::{AnyTransactionReceipt, ReceiptResponse as AlloyReceiptResponse};
-use alloy_rpc_types::TransactionReceipt;
 use eyre::{Result, eyre};
-use op_alloy_network::ReceiptResponse as OpReceiptResponse;
-use op_alloy_rpc_types::OpTransactionReceipt;
+use op_alloy::rpc_types::OpTransactionReceipt;
 use serde::Deserialize;
 use tokio::time::timeout;
 
@@ -39,15 +37,15 @@ pub trait DecodableReceipt {
 
 impl DecodableReceipt for TransactionReceipt {
     fn succeeded(&self) -> bool {
-        AlloyReceiptResponse::status(self)
+        ReceiptResponse::status(self)
     }
 
     fn transaction_hash(&self) -> B256 {
-        AlloyReceiptResponse::transaction_hash(self)
+        ReceiptResponse::transaction_hash(self)
     }
 
     fn gas_used(&self) -> u64 {
-        AlloyReceiptResponse::gas_used(self)
+        ReceiptResponse::gas_used(self)
     }
 
     fn decoded_event<T>(&self) -> Option<Log<T>>
@@ -60,36 +58,36 @@ impl DecodableReceipt for TransactionReceipt {
 
 impl DecodableReceipt for AnyTransactionReceipt {
     fn succeeded(&self) -> bool {
-        AlloyReceiptResponse::status(self)
+        ReceiptResponse::status(self)
     }
 
     fn transaction_hash(&self) -> B256 {
-        AlloyReceiptResponse::transaction_hash(self)
+        ReceiptResponse::transaction_hash(self)
     }
 
     fn gas_used(&self) -> u64 {
-        AlloyReceiptResponse::gas_used(self)
+        ReceiptResponse::gas_used(self)
     }
 
     fn decoded_event<T>(&self) -> Option<Log<T>>
     where
         T: SolEvent + for<'de> Deserialize<'de> + 'static,
     {
-        self.decoded_log::<T>()
+        self.0.inner.decoded_log::<T>()
     }
 }
 
 impl DecodableReceipt for OpTransactionReceipt {
     fn succeeded(&self) -> bool {
-        OpReceiptResponse::status(self)
+        ReceiptResponse::status(self)
     }
 
     fn transaction_hash(&self) -> B256 {
-        OpReceiptResponse::transaction_hash(self)
+        ReceiptResponse::transaction_hash(self)
     }
 
     fn gas_used(&self) -> u64 {
-        OpReceiptResponse::gas_used(self)
+        ReceiptResponse::gas_used(self)
     }
 
     fn decoded_event<T>(&self) -> Option<Log<T>>
@@ -175,4 +173,96 @@ where
         },
         log,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy::{
+        primitives::{U256, address, b256},
+        sol,
+    };
+    use serde::de::DeserializeOwned;
+    use serde_json::json;
+
+    use super::*;
+
+    sol! {
+        #[derive(serde::Deserialize)]
+        event Transfer(address indexed from, address indexed to, uint256 value);
+    }
+
+    fn receipt_fixture<T: DeserializeOwned>() -> T {
+        // This is the common JSON-RPC receipt shape returned by Ethereum-compatible,
+        // AnyNetwork, and OP-stack providers. The extra Base field verifies that
+        // AnyNetwork continues to tolerate and retain chain-specific response data.
+        serde_json::from_value(json!({
+            "transactionHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+            "transactionIndex": "0x0",
+            "blockHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+            "blockNumber": "0x1",
+            "from": "0x3333333333333333333333333333333333333333",
+            "to": "0x4444444444444444444444444444444444444444",
+            "cumulativeGasUsed": "0x5208",
+            "gasUsed": "0x5208",
+            "contractAddress": null,
+            "logs": [{
+                "address": "0x5555555555555555555555555555555555555555",
+                "topics": [
+                    "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef",
+                    "0x0000000000000000000000003333333333333333333333333333333333333333",
+                    "0x0000000000000000000000004444444444444444444444444444444444444444"
+                ],
+                "data": "0x000000000000000000000000000000000000000000000000000000000000002a",
+                "blockHash": "0x2222222222222222222222222222222222222222222222222222222222222222",
+                "blockNumber": "0x1",
+                "transactionHash": "0x1111111111111111111111111111111111111111111111111111111111111111",
+                "transactionIndex": "0x0",
+                "logIndex": "0x0",
+                "removed": false
+            }],
+            "logsBloom": format!("0x{}", "00".repeat(256)),
+            "status": "0x1",
+            "type": "0x0",
+            "effectiveGasPrice": "0x1",
+            "l1Fee": "0x2a"
+        }))
+        .expect("valid receipt fixture")
+    }
+
+    fn assert_decodable_receipt(receipt: &impl DecodableReceipt) {
+        assert!(receipt.succeeded());
+        assert_eq!(
+            receipt.transaction_hash(),
+            b256!("1111111111111111111111111111111111111111111111111111111111111111")
+        );
+        assert_eq!(receipt.gas_used(), 21_000);
+
+        let transfer = receipt
+            .decoded_event::<Transfer>()
+            .expect("transfer event should decode");
+        assert_eq!(
+            transfer.data.from,
+            address!("3333333333333333333333333333333333333333")
+        );
+        assert_eq!(
+            transfer.data.to,
+            address!("4444444444444444444444444444444444444444")
+        );
+        assert_eq!(transfer.data.value, U256::from(42));
+    }
+
+    #[test]
+    fn decodes_ethereum_receipts() {
+        assert_decodable_receipt(&receipt_fixture::<TransactionReceipt>());
+    }
+
+    #[test]
+    fn decodes_any_network_receipts() {
+        assert_decodable_receipt(&receipt_fixture::<AnyTransactionReceipt>());
+    }
+
+    #[test]
+    fn decodes_optimism_receipts() {
+        assert_decodable_receipt(&receipt_fixture::<OpTransactionReceipt>());
+    }
 }

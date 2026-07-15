@@ -15,7 +15,7 @@ Apogee is a Rust CLI for inspecting Uniswap V3 pools, managing concentrated-liqu
 
 ## Install
 
-Rust 1.88 is pinned in `rust-toolchain.toml`.
+Rust 1.95 is pinned in `rust-toolchain.toml` (the minimum required by the current Alloy ecosystem).
 
 ```bash
 cp .env.example .env

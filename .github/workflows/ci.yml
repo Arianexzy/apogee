@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install pinned Rust toolchain
-        run: rustup show
+        run: rustup toolchain install 1.95.0 --profile minimal --component clippy,rustfmt
       - name: Check formatting
         run: cargo fmt --all -- --check
       - name: Run Clippy
@@ -27,4 +27,3 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build runtime image
         run: docker build -t apogee:test .
-

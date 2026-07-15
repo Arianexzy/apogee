@@ -257,6 +257,8 @@ fn replace_file(source: &Path, target: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    use std::str::FromStr;
+
     use tempfile::tempdir;
 
     use super::*;
@@ -289,5 +291,40 @@ mod tests {
             service.info("wallet_01").expect("replacement info").address,
             replacement.to_string()
         );
+    }
+
+    #[test]
+    fn decrypts_existing_geth_v3_keystore() {
+        // Fixed Web3 Secret Storage v3/PBKDF2 fixture. Keeping this independent
+        // from the current writer catches compatibility regressions on upgrade.
+        const KEYSTORE: &str = r#"{
+            "address": "0000000000000000000000000000000000000000",
+            "crypto": {
+                "cipher": "aes-128-ctr",
+                "cipherparams": { "iv": "6087dab2f9fdbbfaddc31a909735c1e6" },
+                "ciphertext": "5318b4d5bcd28de64ee5559e671353e16f075ecae9f99c7a79a38af5f869aa46",
+                "kdf": "pbkdf2",
+                "kdfparams": {
+                    "c": 262144,
+                    "dklen": 32,
+                    "prf": "hmac-sha256",
+                    "salt": "ae3cd4e7013836a3df6bd7241b12db061dbe2c6785853cce422d148a624ce0bd"
+                },
+                "mac": "517ead924a9d0dc3124507e3393d175ce3ff7c1e96529c6c555ce9e51205e9b2"
+            },
+            "id": "3198bc9c-6672-5ab3-d995-4942343ae5b6",
+            "version": 3
+        }"#;
+        const PRIVATE_KEY: &str =
+            "7a28b5ba57c53603b0b07b56bba752f7784bf506fa95edc395f5cf6c7514fe9d";
+
+        let directory = tempdir().expect("temporary directory");
+        let path = directory.path().join("legacy.json");
+        fs::write(&path, KEYSTORE).expect("write fixture");
+
+        let recovered =
+            PrivateKeySigner::decrypt_keystore(path, "testpassword").expect("decrypt fixture");
+        let expected = PrivateKeySigner::from_str(PRIVATE_KEY).expect("valid fixture key");
+        assert_eq!(recovered.address(), expected.address());
     }
 }
