@@ -1,5 +1,6 @@
 use std::{env, path::PathBuf, str::FromStr};
 
+use crate::config::constants::*;
 use alloy::{
     primitives::{Address, U256},
     signers::local::PrivateKeySigner,
@@ -8,10 +9,6 @@ use eyre::{Context, Result};
 use thiserror::Error;
 
 pub type Signer = PrivateKeySigner;
-
-const DEFAULT_KEYSTORE_NAME: &str = "apogee";
-const DEFAULT_SLIPPAGE_BPS: u16 = 50;
-const MAX_SLIPPAGE_BPS: u16 = 500;
 
 /// Decrypted wallet material required only by commands that sign transactions.
 #[derive(Clone)]
@@ -22,7 +19,7 @@ pub struct WalletConfig {
 
 impl WalletConfig {
     pub fn from_env() -> Result<Self> {
-        let password = required_env("APOGEE_KEYSTORE_PASSWORD")?;
+        let password = required_env("BANANA")?;
         let name =
             env::var("APOGEE_KEYSTORE_NAME").unwrap_or_else(|_| DEFAULT_KEYSTORE_NAME.to_string());
         validate_keystore_name(&name)?;

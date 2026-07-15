@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use eyre::{Context, Result};
 
 pub mod app;
+pub mod constants;
 pub mod external_apis;
 
 /// Loads environment variables from an explicit file or from `./.env` when present.
