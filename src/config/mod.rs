@@ -1,21 +1,25 @@
-use eyre::Result;
-use lazy_static::lazy_static;
+use std::path::{Path, PathBuf};
 
-use crate::config::app::AppConfig;
+use eyre::{Context, Result};
 
 pub mod app;
 pub mod external_apis;
 
-lazy_static! {
-  /// Global, lazy-loaded app config
-  /// Use as `&APP_CONFIG` to borrow
-  pub static ref APP_CONFIG: AppConfig = AppConfig::new().unwrap();
-}
+/// Loads environment variables from an explicit file or from `./.env` when present.
+pub fn load_env(config_path: Option<&Path>) -> Result<()> {
+    let (path, required) = match config_path {
+        Some(path) => (path.to_path_buf(), true),
+        None => (PathBuf::from(".env"), false),
+    };
 
-pub fn load_env() -> Result<()> {
-    let manifest_dir = env!("CARGO_MANIFEST_DIR");
-    let env_path = std::path::Path::new(manifest_dir).join(".env");
-    dotenvy::from_path(env_path).ok();
+    if !path.exists() {
+        if required {
+            eyre::bail!("configuration file does not exist: {}", path.display());
+        }
+        return Ok(());
+    }
 
+    dotenvy::from_path_override(&path)
+        .wrap_err_with(|| format!("failed to load configuration from {}", path.display()))?;
     Ok(())
 }
