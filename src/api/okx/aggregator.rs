@@ -1,194 +1,261 @@
-use crate::api::okx::{
-    approval::ApprovalManager,
-    swap::{SwapManager, SwapTxData},
-    track_tx::{TrackTxManager, TxStatus},
-    utils::web3::Web3,
-};
-use crate::utils::helpers::convert_string_address_to_alloy_address;
-use alloy::{
-    primitives::{Address, Bytes, TxHash, U256},
-    providers::Provider,
-    rpc::types::{TransactionReceipt, TransactionRequest},
-};
-use eyre::{Context, Result, eyre};
-use std::{str::FromStr, sync::Arc, time::Duration};
-use tokio::time::sleep;
+use std::{str::FromStr, sync::Arc};
 
-pub struct Aggregator {
-    approval: ApprovalManager,
-    swap: SwapManager,
-    tracker: TrackTxManager,
-    web3: Arc<Web3>,
+use alloy::{
+    network::{Network, TransactionBuilder},
+    primitives::{Address, Bytes, U256},
+    providers::Provider,
+};
+use eyre::{Context, Result};
+
+use crate::{
+    chains::{
+        Chain,
+        receipt::{DecodableReceipt, TransactionOutcome, wait_for_receipt},
+    },
+    config::{app::SlippageBps, external_apis::OkxConfig},
+    contracts::IERC20,
+};
+
+use super::{
+    approval::{ApproveParams, ApproveTransactionData},
+    client::OkxClient,
+    swap::{SwapData, SwapParams, SwapTransactionData},
+};
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SwapOutcome {
+    pub transaction: TransactionOutcome,
+    pub minimum_received: Option<U256>,
+    pub quoted_received: Option<U256>,
 }
 
-impl Aggregator {
-    pub fn new(rpc_url: String, chain_id: String) -> Result<Self> {
-        let web3 = Arc::new(Web3::new(rpc_url, chain_id)?);
+pub struct Aggregator<C: Chain, P> {
+    chain: C,
+    provider: Arc<P>,
+    wallet: Address,
+    slippage: SlippageBps,
+    client: OkxClient,
+}
 
+impl<C, P> Aggregator<C, P>
+where
+    C: Chain,
+    P: Provider<C::Network>,
+    <C::Network as Network>::ReceiptResponse: DecodableReceipt,
+{
+    pub fn new(
+        chain: C,
+        provider: Arc<P>,
+        wallet: Address,
+        slippage: SlippageBps,
+        config: OkxConfig,
+    ) -> Result<Self> {
         Ok(Self {
-            approval: ApprovalManager::new(web3.clone()),
-            swap: SwapManager::new(web3.clone()),
-            tracker: TrackTxManager::new(web3.clone()),
-            web3,
+            chain,
+            provider,
+            wallet,
+            slippage,
+            client: OkxClient::new(config)?,
         })
     }
 
     pub async fn execute_swap(
         &self,
-        native_token_address: Address,
         from_token: Address,
         to_token: Address,
         amount: U256,
-    ) -> Result<TransactionReceipt> {
-        println!("--- Swapping From: {} -> To: {}", from_token, to_token);
+    ) -> Result<SwapOutcome> {
+        if amount == U256::ZERO {
+            eyre::bail!("swap amount must be greater than zero");
+        }
+        if from_token == to_token {
+            eyre::bail!("swap tokens must be different");
+        }
 
-        if from_token != native_token_address {
+        if from_token != self.chain.metadata().native_token {
             self.approve_if_needed(from_token, amount).await?;
         }
 
-        let wallet = self.web3.app.wallet_address;
-        let slippage = self.web3.app.slippage.clone();
+        let params = SwapParams {
+            chain_index: self.chain.metadata().id.to_string(),
+            from_token,
+            to_token,
+            amount,
+            wallet_address: self.wallet,
+            slippage_percent: self.slippage.as_percent_string(),
+        };
+        let data: SwapData = self.client.get_one("swap", &params).await?;
+        self.validate_router_result(&data)?;
+        let minimum_received = data
+            .tx
+            .min_receive_amount
+            .as_deref()
+            .map(parse_u256)
+            .transpose()?;
+        let quoted_received = data
+            .router_result
+            .as_ref()
+            .and_then(|result| result.to_token_amount.as_deref())
+            .map(parse_u256)
+            .transpose()?;
+        let transaction = self
+            .send_swap_transaction(from_token, amount, data.tx)
+            .await?;
 
-        self.execute_swap_with_retry(from_token, to_token, amount, wallet, slippage)
-            .await
+        Ok(SwapOutcome {
+            transaction,
+            minimum_received,
+            quoted_received,
+        })
     }
 
-    async fn execute_swap_with_retry(
-        &self,
-        from_token: Address,
-        to_token: Address,
-        amount: U256,
-        wallet: Address,
-        slippage: String,
-    ) -> Result<TransactionReceipt> {
-        let max_retries = 3;
-
-        for attempt in 1..=max_retries {
-            println!("🔄 Executing Swap (Attempt {}/{})", attempt, max_retries);
-
-            match self
-                .attempt_single_swap(from_token, to_token, amount, wallet, &slippage)
-                .await
-            {
-                Ok(receipt) => return Ok(receipt),
-                Err(e) => {
-                    println!("⚠️ Attempt {} failed: {:#}", attempt, e);
-
-                    if attempt == max_retries {
-                        return Err(e.wrap_err("Max swap retries exceeded"));
-                    }
-
-                    // Linear backoff
-                    sleep(Duration::from_secs(3)).await;
-                }
-            }
+    async fn approve_if_needed(&self, token: Address, amount: U256) -> Result<()> {
+        let params = ApproveParams {
+            chain_index: self.chain.metadata().id.to_string(),
+            token_contract_address: token,
+            approve_amount: amount.to_string(),
+        };
+        let approval: ApproveTransactionData =
+            self.client.get_one("approve-transaction", &params).await?;
+        let spender = approval
+            .dex_contract_address
+            .parse::<Address>()
+            .wrap_err("OKX returned an invalid approval spender")?;
+        if spender == Address::ZERO {
+            eyre::bail!("OKX returned the zero address as approval spender");
         }
 
-        Err(eyre!("Swap failed"))
-    }
-
-    async fn attempt_single_swap(
-        &self,
-        from_token: Address,
-        to_token: Address,
-        amount: U256,
-        wallet: Address,
-        slippage: &str,
-    ) -> Result<TransactionReceipt> {
-        // 1. Get Quote & Build Tx
-        let swap_tx = self
-            .build_swap_transaction(from_token, to_token, amount, wallet, slippage.to_string())
-            .await
-            .wrap_err("Failed to build swap transaction")?;
-
-        // 2. Send Tx
-        println!("Sending transaction...");
-        let signed_provider = self.web3.create_signed_provider(&self.web3.app.signer)?;
-        let pending_tx = signed_provider
-            .send_transaction(swap_tx)
-            .await
-            .wrap_err("Network error sending swap")?;
-
-        let tx_hash = *pending_tx.tx_hash();
-        println!("Swap Tx Hash: {}", tx_hash);
-
-        // 3. Track Confirmation
-        self.track_tx_until_confirmed(tx_hash)
-            .await
-            .wrap_err("Error tracking transaction")?;
-
-        // 4. Verify Receipt Status
-        let receipt = pending_tx
-            .get_receipt()
-            .await
-            .wrap_err("Failed to fetch receipt")?;
-
-        if !receipt.status() {
-            return Err(eyre!("Swap reverted on-chain (likely slippage)"));
+        let token_contract = IERC20::new(token, Arc::clone(&self.provider));
+        let allowance = token_contract
+            .allowance(self.wallet, spender)
+            .call()
+            .await?;
+        if allowance >= amount {
+            return Ok(());
         }
 
-        Ok(receipt)
-    }
-
-    async fn approve_if_needed(&self, token_address: Address, amount: U256) -> Result<()> {
-        if let Some(tx_hash) = self.approval.approve_token(token_address, amount).await? {
-            println!("Approval tx: {}", tx_hash);
+        if allowance > U256::ZERO {
+            let pending = token_contract.approve(spender, U256::ZERO).send().await?;
+            wait_for_receipt(pending, self.chain.metadata().receipt_policy).await?;
         }
+
+        let pending = token_contract.approve(spender, amount).send().await?;
+        wait_for_receipt(pending, self.chain.metadata().receipt_policy).await?;
         Ok(())
     }
 
-    async fn build_swap_transaction(
+    async fn send_swap_transaction(
         &self,
         from_token: Address,
-        to_token: Address,
         amount: U256,
-        wallet: Address,
-        slippage: String,
-    ) -> Result<TransactionRequest> {
-        let swap_data = self
-            .swap
-            .get_swap_transaction(from_token, to_token, amount, wallet, slippage)
-            .await?;
+        data: SwapTransactionData,
+    ) -> Result<TransactionOutcome> {
+        if let Some(from) = data.from {
+            let from = from
+                .parse::<Address>()
+                .wrap_err("OKX returned an invalid transaction sender")?;
+            if from != self.wallet {
+                eyre::bail!("OKX transaction sender does not match the configured wallet");
+            }
+        }
 
-        let (tx_to_address, calldata) = self.parse_swap_tx_data(swap_data.tx)?;
-
-        let (gas_limit, nonce, gas_price) = self
-            .web3
-            .get_web3_params(wallet, tx_to_address, calldata.clone())
-            .await?;
-
-        Ok(self
-            .web3
-            .build_tx_request(tx_to_address, calldata, gas_limit, nonce, gas_price))
-    }
-
-    fn parse_swap_tx_data(&self, tx_data: Option<SwapTxData>) -> Result<(Address, Bytes)> {
-        let tx_data = tx_data.ok_or(eyre!("Failed to get swap tx data"))?;
-
-        let tx_to_address = convert_string_address_to_alloy_address(
-            tx_data.to.ok_or(eyre!("Missing tx `to` address"))?,
+        let target = data
+            .to
+            .parse::<Address>()
+            .wrap_err("OKX returned an invalid transaction target")?;
+        if target == Address::ZERO {
+            eyre::bail!("OKX returned the zero address as transaction target");
+        }
+        let calldata =
+            Bytes::from_str(&data.data).wrap_err("OKX returned invalid swap calldata")?;
+        if calldata.is_empty() {
+            eyre::bail!("OKX returned empty swap calldata");
+        }
+        let value = data
+            .value
+            .as_deref()
+            .map(parse_u256)
+            .transpose()?
+            .unwrap_or_default();
+        validate_swap_value(
+            from_token == self.chain.metadata().native_token,
+            amount,
+            value,
         )?;
 
-        let calldata = Bytes::from_str(&tx_data.data.ok_or(eyre!("Missing tx 'data' field"))?)
-            .map_err(|e| eyre!("Failed to parse calldata: {}", e))?;
-
-        Ok((tx_to_address, calldata))
+        let transaction = self.build_transaction(target, calldata, value).await?;
+        let pending = self.provider.send_transaction(transaction).await?;
+        wait_for_receipt(pending, self.chain.metadata().receipt_policy).await
     }
 
-    async fn track_tx_until_confirmed(&self, tx_hash: TxHash) -> Result<()> {
-        let poll_result = self
-            .tracker
-            .poll_transaction_until_finalized(tx_hash, Duration::from_secs(5), 20)
-            .await?;
+    async fn build_transaction(
+        &self,
+        target: Address,
+        calldata: Bytes,
+        value: U256,
+    ) -> Result<<C::Network as Network>::TransactionRequest> {
+        let transaction = <C::Network as Network>::TransactionRequest::default()
+            .with_from(self.wallet)
+            .with_to(target)
+            .with_input(calldata)
+            .with_value(value);
+        let gas = self.provider.estimate_gas(transaction.clone()).await?;
+        Ok(transaction.with_gas_limit(gas.saturating_mul(120) / 100))
+    }
 
-        println!("Swap status: {:?}", poll_result.status);
-
-        match poll_result.status {
-            TxStatus::Success => Ok(()),
-            TxStatus::Failure => Err(eyre!("Transaction status: Failure")),
-            TxStatus::NotFound => Err(eyre!("Transaction dropped/not found")),
-            TxStatus::Unknown(s) => Err(eyre!("Transaction status unknown: {}", s)),
-            _ => Ok(()),
+    fn validate_router_result(&self, data: &SwapData) -> Result<()> {
+        if let Some(chain_index) = data
+            .router_result
+            .as_ref()
+            .and_then(|result| result.chain_index.as_deref())
+            && chain_index != self.chain.metadata().id.to_string()
+        {
+            eyre::bail!("OKX swap response is for an unexpected chain: {chain_index}");
         }
+        Ok(())
+    }
+}
+
+fn parse_u256(value: &str) -> Result<U256> {
+    if let Some(hex) = value.strip_prefix("0x") {
+        U256::from_str_radix(hex, 16)
+            .wrap_err_with(|| format!("invalid hexadecimal amount: {value}"))
+    } else {
+        value
+            .parse::<U256>()
+            .wrap_err_with(|| format!("invalid decimal amount: {value}"))
+    }
+}
+
+fn validate_swap_value(is_native: bool, amount: U256, value: U256) -> Result<()> {
+    if is_native && value != amount {
+        eyre::bail!(
+            "native-token swap value does not match the requested amount: {value} != {amount}"
+        );
+    }
+    if !is_native && value != U256::ZERO {
+        eyre::bail!("ERC-20 swap transaction unexpectedly transfers native value");
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_decimal_and_hex_amounts() {
+        assert_eq!(parse_u256("42").expect("decimal"), U256::from(42));
+        assert_eq!(parse_u256("0x2a").expect("hex"), U256::from(42));
+        assert!(parse_u256("nope").is_err());
+    }
+
+    #[test]
+    fn rejects_unexpected_native_value() {
+        let amount = U256::from(42);
+        assert!(validate_swap_value(true, amount, amount).is_ok());
+        assert!(validate_swap_value(true, amount, U256::ZERO).is_err());
+        assert!(validate_swap_value(false, amount, U256::ZERO).is_ok());
+        assert!(validate_swap_value(false, amount, U256::from(1)).is_err());
     }
 }
