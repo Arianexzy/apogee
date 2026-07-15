@@ -109,6 +109,8 @@ impl DynamicStrategy {
         P: Provider<C::Network>,
         <C::Network as Network>::ReceiptResponse: DecodableReceipt,
     {
+        // Load both records up front so a mistyped pool cannot drive decisions for
+        // an unrelated NFT. Dynamic rebalancing also reuses the pool fee tier.
         let pool = manager.pool(pool_address).await?;
         let initial = manager.position(initial_token_id).await?;
         if initial.token0 != pool.token0 || initial.token1 != pool.token1 {
@@ -117,6 +119,9 @@ impl DynamicStrategy {
         if initial.fee != pool.fee {
             bail!("position fee tier does not match the supplied pool");
         }
+
+        // Determine which token carries directional market risk. This controls
+        // which range edge is adverse and which edge triggers a rebalance.
         let pair = AssetPair::classify(
             manager.chain().metadata().reference_assets,
             initial.token0,
@@ -125,33 +130,49 @@ impl DynamicStrategy {
         let volatile_is_token0 = pair
             .volatile_is_token0()
             .ok_or_else(|| eyre!("dynamic strategy requires one volatile asset"))?;
+
+        // Decimals are needed only to turn tick thresholds into readable prices
+        // for logs; all strategy comparisons remain exact integer tick comparisons.
         let (decimals0, decimals1) = tokio::try_join!(
             manager.decimals(initial.token0),
             manager.decimals(initial.token1),
         )?;
+
+        // The initial NFT defines both the range width and its adverse/favorable
+        // boundaries. After every rebalance this state is rebuilt from the new NFT.
         let mut state = state_from_position(initial, volatile_is_token0);
         log_state(&state, decimals0, decimals1)?;
 
+        // Delay missed ticks instead of running a burst of stale checks after a
+        // slow RPC call or transaction sequence. Tokio's first tick fires immediately.
         let pool_contract = manager.pool_contract(pool_address);
         let mut ticker = interval(STRATEGY_POLL_INTERVAL);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
         loop {
             tokio::select! {
+                // Manual shutdown is deliberately non-destructive: the currently
+                // tracked NFT remains open and can be resumed using its token ID.
                 _ = tokio::signal::ctrl_c() => {
                     tracing::info!(token_id = %state.position.token_id, "strategy stopped; position remains open");
                     return Ok(());
                 }
                 _ = ticker.tick() => {
+                    // slot0 is an idempotent read, so bounded retry is safe here.
+                    // Transaction submissions inside the chosen action are not retried.
                     let current_tick = retry_read(|| async { pool_contract.slot0().call().await }).await?.tick;
                     match evaluate_decision(&state, current_tick, volatile_is_token0) {
                         Decision::Wait => {}
                         Decision::StopLoss => {
+                            // The adverse edge permanently exits this runner and
+                            // liquidates collected volatile inventory to settlement.
                             tracing::warn!(token_id = %state.position.token_id, "dynamic strategy stop loss");
                             manager.close_position(state.position.token_id).await?;
                             return Ok(());
                         }
                         Decision::Rebalance => {
+                            // The favorable edge replaces the NFT with a same-width
+                            // range centered near current price, then monitors the new ID.
                             let new_token_id = perform_rebalance(
                                 manager,
                                 &state.position,

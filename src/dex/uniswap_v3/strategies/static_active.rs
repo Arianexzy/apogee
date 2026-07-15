@@ -123,6 +123,8 @@ impl StaticActiveStrategy {
         P: Provider<C::Network>,
         <C::Network as Network>::ReceiptResponse: DecodableReceipt,
     {
+        // Convert the CLI duration once and reject values that would overflow or
+        // cause an immediate close before any meaningful monitoring occurs.
         let max_duration = Duration::from_secs(
             max_duration_minutes
                 .checked_mul(60)
@@ -132,15 +134,23 @@ impl StaticActiveStrategy {
             eyre::bail!("max duration must be greater than zero");
         }
 
+        // Read the immutable pool/position setup and make sure this NFT actually
+        // belongs to the token pair the caller asked the strategy to monitor.
         let pool = manager.pool(pool_address).await?;
         let position = manager.position(token_id).await?;
         if position.token0 != pool.token0 || position.token1 != pool.token1 {
             eyre::bail!("position tokens do not match the supplied pool");
         }
+
+        // Token decimals convert optional human prices to ticks and make the
+        // configured thresholds readable in logs.
         let (decimals0, decimals1) = tokio::try_join!(
             manager.decimals(position.token0),
             manager.decimals(position.token1),
         )?;
+
+        // Asset direction determines which tick movement represents loss versus
+        // profit. Reference/reference and unsupported pairs are rejected here.
         let pair = AssetPair::classify(
             manager.chain().metadata().reference_assets,
             position.token0,
@@ -150,6 +160,8 @@ impl StaticActiveStrategy {
             .volatile_is_token0()
             .ok_or_else(|| eyre!("active strategy requires one volatile asset"))?;
 
+        // Explicit prices override the NFT boundaries. Defaults treat the adverse
+        // edge as stop loss and the favorable edge as profit taker.
         let stop_loss_tick = match stop_loss_price {
             Some(price) => price_to_tick(price, decimals0, decimals1, pool.tick_spacing)?,
             None => determine_stop_loss_tick(
@@ -166,10 +178,16 @@ impl StaticActiveStrategy {
                 position.tick_upper,
             ),
         };
+
+        // The snapped midpoint is the single tightening target used at half time.
+        // Snapping ensures any derived threshold remains valid for this pool.
         let midpoint_tick = snap_tick(
             (position.tick_lower + position.tick_upper) / I24::try_from(2)?,
             pool.tick_spacing,
         )?;
+
+        // Context never changes. State contains only the two thresholds that can
+        // change once when the halfway rule fires.
         let context = StrategyContext {
             volatile_is_token0,
             midpoint_tick,
@@ -183,6 +201,8 @@ impl StaticActiveStrategy {
         };
         log_setup(&state, &context, decimals0, decimals1)?;
 
+        // Duration is measured from this process start, not from NFT mint time.
+        // Delay prevents catch-up bursts after a slow RPC or close transaction.
         let started = Instant::now();
         let mut ticker = interval(STRATEGY_POLL_INTERVAL);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -190,15 +210,21 @@ impl StaticActiveStrategy {
 
         loop {
             tokio::select! {
+                // Operator interruption intentionally leaves the on-chain position
+                // untouched. Restarting begins a fresh local duration and lifecycle.
                 _ = tokio::signal::ctrl_c() => {
                     tracing::info!(%token_id, "strategy stopped; position remains open");
                     return Ok(());
                 }
                 _ = ticker.tick() => {
+                    // Only this idempotent market read is retried. Any close action
+                    // below uses receipt-sequenced writes with no blind resubmission.
                     let current_tick = retry_read(|| async { pool_contract.slot0().call().await }).await?.tick;
                     match evaluate_decision(&state, current_tick, started.elapsed(), &context) {
                         Decision::Wait => {}
                         Decision::TightenStops { stop_loss, profit_taker } => {
+                            // Tightening is local state only; it does not submit a
+                            // transaction or place an on-chain conditional order.
                             state.stop_loss_tick = stop_loss;
                             state.profit_taker_tick = profit_taker;
                             state.stage = LifecycleStage::Tightened;
@@ -209,6 +235,8 @@ impl StaticActiveStrategy {
                             );
                         }
                         Decision::Close { reason } => {
+                            // Duration, stop loss, and profit taking share the same
+                            // full unwind path and terminate the runner on success.
                             tracing::warn!(reason, %token_id, "strategy closing position");
                             manager.close_position(token_id).await?;
                             return Ok(());

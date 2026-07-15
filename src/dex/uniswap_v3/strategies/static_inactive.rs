@@ -120,15 +120,23 @@ impl StaticInactiveStrategy {
         P: Provider<C::Network>,
         <C::Network as Network>::ReceiptResponse: DecodableReceipt,
     {
+        // Load both objects before entering the long-running loop. A token mismatch
+        // usually means the wrong pool address was supplied and must fail safely.
         let pool = manager.pool(pool_address).await?;
         let position = manager.position(token_id).await?;
         if position.token0 != pool.token0 || position.token1 != pool.token1 {
             eyre::bail!("position tokens do not match the supplied pool");
         }
+
+        // Decimals support human-price overrides and readable startup logging;
+        // strategy decisions themselves stay in integer tick space.
         let (decimals0, decimals1) = tokio::try_join!(
             manager.decimals(position.token0),
             manager.decimals(position.token1),
         )?;
+
+        // Identify the volatile side so entry, stop, and rebound comparisons work
+        // correctly for either Uniswap token ordering.
         let pair = AssetPair::classify(
             manager.chain().metadata().reference_assets,
             position.token0,
@@ -137,6 +145,9 @@ impl StaticInactiveStrategy {
         let volatile_is_token0 = pair
             .volatile_is_token0()
             .ok_or_else(|| eyre!("inactive strategy requires one volatile asset"))?;
+
+        // Optional CLI prices replace the NFT edges. With defaults, the favorable
+        // edge doubles as both the adverse entry crossing and later rebound exit.
         let stop_loss_tick = match stop_loss_price {
             Some(price) => price_to_tick(price, decimals0, decimals1, pool.tick_spacing)?,
             None => determine_stop_loss_tick(
@@ -153,7 +164,9 @@ impl StaticInactiveStrategy {
                 position.tick_upper,
             ),
         };
+
         // The depth gate is one quarter of the tick distance from entry to stop.
+        // It is placed toward the stop, with direction determined by token ordering.
         let penetration = (profit_taker_tick - stop_loss_tick).abs() / I24::try_from(4)?;
         let enable_profit_tick = if volatile_is_token0 {
             profit_taker_tick - penetration
@@ -174,26 +187,41 @@ impl StaticInactiveStrategy {
             "static inactive strategy started"
         );
 
+        // Every process starts idle. Activation and profit-gate state are not stored
+        // on-chain, so restarting deliberately reconstructs this initial state.
         let mut state = StrategyState::Idle;
+
+        // Delay missed ticks rather than rapidly replaying stale checks after a slow
+        // RPC or transaction. Tokio performs the first market check immediately.
         let mut ticker = interval(STRATEGY_POLL_INTERVAL);
         ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let pool_contract = manager.pool_contract(pool_address);
         loop {
             tokio::select! {
+                // Manual shutdown never interprets interruption as an exit signal;
+                // the NFT stays open for later manual handling or restart.
                 _ = tokio::signal::ctrl_c() => {
                     tracing::info!(%token_id, "strategy stopped; position remains open");
                     return Ok(());
                 }
                 _ = ticker.tick() => {
+                    // Bounded retry is safe for slot0 because it cannot change chain
+                    // state. The close workflow selected below is never blindly retried.
                     let current_tick = retry_read(|| async { pool_contract.slot0().call().await }).await?.tick;
                     match evaluate_decision(state, current_tick, &context) {
                         Decision::Wait => {}
+                        // Crossing the entry boundary starts risk monitoring but does
+                        // not yet allow a shallow rebound to close the position.
                         Decision::Activate => state = StrategyState::Active { profit_taking_enabled: false },
                         Decision::EnableProfitTaker => {
+                            // Once sufficient depth is observed, the state remains
+                            // enabled until close or process restart.
                             state = StrategyState::Active { profit_taking_enabled: true };
                             tracing::info!(%token_id, "profit taker enabled");
                         }
                         Decision::Close { reason } => {
+                            // Stop loss or an enabled rebound fully unwinds the NFT
+                            // through the shared receipt-sequenced close workflow.
                             tracing::warn!(reason, %token_id, "strategy closing position");
                             manager.close_position(token_id).await?;
                             return Ok(());
