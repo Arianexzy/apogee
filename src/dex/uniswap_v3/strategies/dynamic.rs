@@ -1,283 +1,277 @@
-use crate::chains::traits::Chain;
-use crate::config::app::AppConfig;
-use crate::contracts::INonfungiblePositionManager::MintParams;
-use crate::contracts::IUniswapV3Pool::IUniswapV3PoolInstance;
-use crate::dex::uniswap_v3::position_manager::PositionManager;
-use crate::utils::{
-    constants::LOOP_INTERVAL_TIME,
-    helpers::*,
-    tick_math::{snap_tick, tick_to_price},
-};
-use alloy::primitives::aliases::U24;
 use alloy::{
+    network::Network,
     primitives::{Address, U256, aliases::I24},
     providers::Provider,
 };
-use eyre::Result;
-use std::sync::Arc;
-use tokio::time::{Duration, sleep};
+use eyre::{Result, bail, eyre};
+use tokio::time::{MissedTickBehavior, interval};
 
-/// Executes a perpetual dynamic rebalancing strategy.
-///
-/// Unlike static strategies, this does not exit to stablecoin upon triggering.
-/// Instead, it reconstructs the position around the new price center to maintain
-/// fee generation and capitalize on Impermanent Gains.
-///
-/// # The Rebalance Cycle
-/// When a price boundary is breached:
-/// 1. **Liquidity Removal:** 100% of liquidity is withdrawn from the NFT.
-/// 2. **Fee Collection:** Unclaimed fees are collected.
-/// 3. **Ratio Adjustment:** Tokens are swapped on the open market to achieve the
-///    50/50 (or range-specific) value ratio required for the new range.
-/// 4. **Re-Minting:** Liquidity is added back into a new range centered on the current tick.
-/// 5. **State Update:** New stop-loss and rebalance triggers are calculated.
-///
-/// # Arguments
-/// * `token_id` - The initial token ID. **Note:** The Strategy might burn this ID
-///   and mint a new one, but currently creates new positions on top.
+use crate::{
+    chains::{Chain, receipt::DecodableReceipt},
+    dex::uniswap_v3::{
+        position_manager::PositionManager,
+        types::{PositionSnapshot, RawMintParams},
+    },
+    utils::rpc::retry_read,
+    utils::{
+        constants::STRATEGY_POLL_INTERVAL,
+        helpers::{
+            AssetPair, determine_rebalance_tick, determine_stop_loss_tick,
+            should_trigger_rebalance, should_trigger_stop_loss,
+        },
+        tick_math::{snap_tick, tick_to_price},
+    },
+};
 
-/// Holds the mutable data that defines the current open position.
-#[derive(Debug)]
-struct PositionState {
-    token_id: U256,
-    tick_lower: I24,
-    tick_upper: I24,
-    liquidity: u128,
-    stop_loss_tick: I24,
-    rebalance_trigger_tick: I24,
-}
-
-/// Holds configuration and static contract data (read-only).
-struct StrategyContext<'a, C: Chain, P> {
-    pm: &'a PositionManager<C, P>,
-    app: &'a AppConfig,
-    pool_contract: IUniswapV3PoolInstance<Arc<P>, C::Network>,
-    token0: Address,
-    token1: Address,
-    decimals0: u8,
-    decimals1: u8,
-    fee: U24,
-    tick_spacing: I24,
-    is_shitcoin: bool,
-}
-
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Decision {
     Wait,
-    TriggerStopLoss,
-    TriggerRebalance,
+    StopLoss,
+    Rebalance,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct PositionState {
+    position: PositionSnapshot,
+    stop_loss_tick: I24,
+    rebalance_tick: I24,
 }
 
 pub struct DynamicStrategy;
 
 impl DynamicStrategy {
     pub async fn execute<C, P>(
-        pm: &PositionManager<C, P>,
-        app: AppConfig,
+        manager: &PositionManager<C, P>,
         pool_address: Address,
         initial_token_id: U256,
     ) -> Result<()>
     where
         C: Chain,
         P: Provider<C::Network>,
+        <C::Network as Network>::ReceiptResponse: DecodableReceipt,
     {
-        // --- Gather Static Data (Context) ---
-        let pool_contract = pm.get_pool_contract(pool_address).await?;
-        let tick_spacing = pool_contract.tickSpacing().call().await?;
-        let fee = pool_contract.fee().call().await?;
+        let pool = manager.pool(pool_address).await?;
+        let initial = manager.position(initial_token_id).await?;
+        if initial.token0 != pool.token0 || initial.token1 != pool.token1 {
+            bail!("position tokens do not match the supplied pool");
+        }
+        if initial.fee != pool.fee {
+            bail!("position fee tier does not match the supplied pool");
+        }
+        let pair = AssetPair::classify(
+            manager.chain().metadata().reference_assets,
+            initial.token0,
+            initial.token1,
+        )?;
+        let volatile_is_token0 = pair
+            .volatile_is_token0()
+            .ok_or_else(|| eyre!("dynamic strategy requires one volatile asset"))?;
+        let (decimals0, decimals1) = tokio::try_join!(
+            manager.decimals(initial.token0),
+            manager.decimals(initial.token1),
+        )?;
+        let mut state = state_from_position(initial, volatile_is_token0);
+        log_state(&state, decimals0, decimals1)?;
 
-        let (token0, token1, _, _, _) = pm.get_position(initial_token_id).await?;
-        let decimals0 = pm.get_decimals(token0).await?;
-        let decimals1 = pm.get_decimals(token1).await?;
-        let is_shitcoin = !pm.chain.stable_coins().contains(&token0);
-
-        let context = StrategyContext {
-            pm,
-            app: &app,
-            pool_contract,
-            token0,
-            token1,
-            decimals0,
-            decimals1,
-            fee,
-            tick_spacing,
-            is_shitcoin,
-        };
-
-        // Fetch the fresh position data to build initial state object
-        let mut state = Self::fetch_state_from_chain(&context, initial_token_id).await?;
-
-        // --- Logging ---
-        let tick_mid = (state.tick_lower + state.tick_upper) / I24::try_from(2)?;
-        let tick_mid_snapped = snap_tick(tick_mid, tick_spacing)?;
-
-        let sl_disp = tick_to_price(state.stop_loss_tick, decimals0, decimals1)?;
-        let rt_disp = tick_to_price(state.rebalance_trigger_tick, decimals0, decimals1)?;
-        let mid_disp = tick_to_price(tick_mid_snapped, decimals0, decimals1)?;
-
-        println!(
-            "Position setup:\n Token ID: {}\n Rebalance Trigger: {}\n Stop Loss: {}\n Mid Price: {}\n",
-            initial_token_id, rt_disp, sl_disp, mid_disp,
-        );
+        let pool_contract = manager.pool_contract(pool_address);
+        let mut ticker = interval(STRATEGY_POLL_INTERVAL);
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
 
         loop {
-            let slot0 = context.pool_contract.slot0().call().await?;
-            let current_tick = slot0.tick;
-
-            let decision = Self::evaluate_decision(&state, current_tick, context.is_shitcoin);
-
-            match decision {
-                Decision::Wait => {
-                    // Do nothing
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {
+                    tracing::info!(token_id = %state.position.token_id, "strategy stopped; position remains open");
+                    return Ok(());
                 }
-                Decision::TriggerStopLoss => {
-                    println!(
-                        "🛑 Stop loss triggered at tick {}. Closing position...",
-                        current_tick
-                    );
-                    pm.close_position(state.token_id).await?;
-                    break;
-                }
-                Decision::TriggerRebalance => {
-                    let current_price = tick_to_price(current_tick, decimals0, decimals1)?;
-                    println!(
-                        "♻️ Rebalance triggered at price {}. Executing swap & remint...",
-                        current_price
-                    );
-
-                    // Execute the rebalance sequence
-                    let new_token_id =
-                        Self::perform_rebalance(&state, &context, current_tick).await?;
-
-                    // Update state to track the new position
-                    state = Self::fetch_state_from_chain(&context, new_token_id).await?;
-
-                    Self::log_state(&state, &context)?;
+                _ = ticker.tick() => {
+                    let current_tick = retry_read(|| async { pool_contract.slot0().call().await }).await?.tick;
+                    match evaluate_decision(&state, current_tick, volatile_is_token0) {
+                        Decision::Wait => {}
+                        Decision::StopLoss => {
+                            tracing::warn!(token_id = %state.position.token_id, "dynamic strategy stop loss");
+                            manager.close_position(state.position.token_id).await?;
+                            return Ok(());
+                        }
+                        Decision::Rebalance => {
+                            let new_token_id = perform_rebalance(
+                                manager,
+                                &state.position,
+                                current_tick,
+                                pool.tick_spacing,
+                                volatile_is_token0,
+                            ).await?;
+                            state = state_from_position(
+                                manager.position(new_token_id).await?,
+                                volatile_is_token0,
+                            );
+                            log_state(&state, decimals0, decimals1)?;
+                        }
+                    }
                 }
             }
-
-            sleep(Duration::from_secs(LOOP_INTERVAL_TIME)).await;
         }
-
-        Ok(())
     }
+}
 
-    /// Analyzes current tick vs triggers.
-    fn evaluate_decision(state: &PositionState, current_tick: I24, is_shitcoin: bool) -> Decision {
-        if should_trigger_stop_loss(is_shitcoin, current_tick, state.stop_loss_tick) {
-            return Decision::TriggerStopLoss;
-        }
-        if should_trigger_rebalance(is_shitcoin, current_tick, state.rebalance_trigger_tick) {
-            return Decision::TriggerRebalance;
-        }
+fn evaluate_decision(
+    state: &PositionState,
+    current_tick: I24,
+    volatile_is_token0: bool,
+) -> Decision {
+    if should_trigger_stop_loss(volatile_is_token0, current_tick, state.stop_loss_tick) {
+        Decision::StopLoss
+    } else if should_trigger_rebalance(volatile_is_token0, current_tick, state.rebalance_tick) {
+        Decision::Rebalance
+    } else {
         Decision::Wait
     }
+}
 
-    /// Performs the Withdraw -> Swap -> Mint sequence.
-    /// Returns the NEW Token ID.
-    async fn perform_rebalance<C: Chain, P: Provider<C::Network>>(
-        state: &PositionState,
-        ctx: &StrategyContext<'_, C, P>,
-        current_tick: I24,
-    ) -> Result<U256> {
-        let pm = ctx.pm;
+async fn perform_rebalance<C, P>(
+    manager: &PositionManager<C, P>,
+    position: &PositionSnapshot,
+    current_tick: I24,
+    tick_spacing: I24,
+    volatile_is_token0: bool,
+) -> Result<U256>
+where
+    C: Chain,
+    P: Provider<C::Network>,
+    <C::Network as Network>::ReceiptResponse: DecodableReceipt,
+{
+    manager
+        .decrease_liquidity(position.token_id, position.liquidity)
+        .await?;
+    let collected = manager.collect(position.token_id).await?;
 
-        // 1. Withdraw & Collect
-        let liquidity = pm
-            .decrease_liquidity(state.token_id, state.liquidity, U256::ZERO, U256::ZERO)
-            .await?;
-        let _ = pm.collect(state.token_id).await?;
+    let (reference, volatile, reference_amount, volatile_amount) = if volatile_is_token0 {
+        (
+            position.token1,
+            position.token0,
+            collected.amount1,
+            collected.amount0,
+        )
+    } else {
+        (
+            position.token0,
+            position.token1,
+            collected.amount0,
+            collected.amount1,
+        )
+    };
+    let swap_amount = reference_amount / U256::from(2);
+    let acquired_volatile = if swap_amount == U256::ZERO {
+        U256::ZERO
+    } else {
+        let before = manager.token_balance(volatile).await?;
+        manager.swap_exact(reference, volatile, swap_amount).await?;
+        let after = manager.token_balance(volatile).await?;
+        after
+            .checked_sub(before)
+            .ok_or_else(|| eyre!("volatile balance decreased during rebalance swap"))?
+    };
 
-        // 2. Identify the budget amount for the new liquidity position
-        let mut budget0 = liquidity.amount0;
-        let mut budget1 = liquidity.amount1;
+    let remaining_reference = reference_amount.saturating_sub(swap_amount);
+    let total_volatile = volatile_amount.saturating_add(acquired_volatile);
+    let (amount0_desired, amount1_desired) = if volatile_is_token0 {
+        (total_volatile, remaining_reference)
+    } else {
+        (remaining_reference, total_volatile)
+    };
 
-        // 3. Swap half - determine which token is the stablecoin
-        let is_token0_stable = ctx.pm.chain.stable_coins().contains(&ctx.token0);
-
-        let (from_token, to_token, budget) = if is_token0_stable {
-            (ctx.token0, ctx.token1, &mut budget0)
-        } else {
-            (ctx.token1, ctx.token0, &mut budget1)
-        };
-
-        let amount_in = *budget / U256::from(2);
-        if amount_in > U256::ZERO {
-            pm.swap(from_token, to_token, amount_in).await?;
-            *budget = budget.saturating_sub(amount_in);
-        }
-
-        // Wait for swap to settle
-        sleep(Duration::from_secs(3)).await;
-
-        // 4. Determine input amounts
-        let balance0 = pm.get_token_balance(ctx.token0).await?;
-        let balance1 = pm.get_token_balance(ctx.token1).await?;
-
-        let (amount0_desired, amount1_desired) = if is_token0_stable {
-            (budget0, balance1)
-        } else {
-            (balance0, budget1)
-        };
-
-        // 5. Calculate new tick range
-        let width = state.tick_upper - state.tick_lower;
-        let half_width = width / I24::try_from(2)?;
-        let new_lower = snap_tick(current_tick - half_width, ctx.tick_spacing)?;
-        let new_upper = snap_tick(current_tick + half_width, ctx.tick_spacing)?;
-
-        // 6. Mint
-        let params = MintParams {
-            token0: ctx.token0,
-            token1: ctx.token1,
-            fee: ctx.fee,
-            tickLower: new_lower,
-            tickUpper: new_upper,
-            amount0Desired: amount0_desired,
-            amount1Desired: amount1_desired,
-            amount0Min: U256::ZERO,
-            amount1Min: U256::ZERO,
-            recipient: ctx.app.wallet_address,
-            deadline: deadline(),
-        };
-
-        let mint_result = pm.rebalance_position(params).await?;
-
-        // Optional: Burn the old empty NFT to keep wallet clean
-        // let _ = pm.burn_nft(state.token_id).await;
-
-        Ok(mint_result.token_id)
+    let width = position.tick_upper - position.tick_lower;
+    let half_width = width / I24::try_from(2)?;
+    let tick_lower = snap_tick(current_tick - half_width, tick_spacing)?;
+    let tick_upper = snap_tick(current_tick + half_width, tick_spacing)?;
+    if tick_lower >= tick_upper {
+        bail!("rebalance range collapsed after snapping to tick spacing");
     }
-
-    /// Helper to build the state object from on-chain data.
-    /// Calculates triggers automatically.
-    async fn fetch_state_from_chain<C: Chain, P: Provider<C::Network>>(
-        ctx: &StrategyContext<'_, C, P>,
-        token_id: U256,
-    ) -> Result<PositionState> {
-        let (_, _, tick_lower, tick_upper, liquidity) = ctx.pm.get_position(token_id).await?;
-
-        let stop_loss_tick = determine_stop_loss_tick(ctx.is_shitcoin, tick_lower, tick_upper);
-        let rebalance_trigger_tick =
-            determine_rebalance_tick(ctx.is_shitcoin, tick_lower, tick_upper);
-
-        Ok(PositionState {
-            token_id,
+    let minted = manager
+        .mint(RawMintParams {
+            token0: position.token0,
+            token1: position.token1,
+            fee: position.fee,
             tick_lower,
             tick_upper,
-            liquidity,
-            stop_loss_tick,
-            rebalance_trigger_tick,
+            amount0_desired,
+            amount1_desired,
+            amount0_min: manager.minimum_amount(amount0_desired),
+            amount1_min: manager.minimum_amount(amount1_desired),
         })
+        .await?;
+
+    if let Err(error) = manager.burn(position.token_id).await {
+        tracing::warn!(
+            token_id = %position.token_id,
+            %error,
+            "new position is active, but old empty NFT could not be burned"
+        );
+    }
+    Ok(minted.token_id)
+}
+
+fn state_from_position(position: PositionSnapshot, volatile_is_token0: bool) -> PositionState {
+    PositionState {
+        stop_loss_tick: determine_stop_loss_tick(
+            volatile_is_token0,
+            position.tick_lower,
+            position.tick_upper,
+        ),
+        rebalance_tick: determine_rebalance_tick(
+            volatile_is_token0,
+            position.tick_lower,
+            position.tick_upper,
+        ),
+        position,
+    }
+}
+
+fn log_state(state: &PositionState, decimals0: u8, decimals1: u8) -> Result<()> {
+    tracing::info!(
+        token_id = %state.position.token_id,
+        stop_loss = tick_to_price(state.stop_loss_tick, decimals0, decimals1)?,
+        rebalance = tick_to_price(state.rebalance_tick, decimals0, decimals1)?,
+        "dynamic strategy position active"
+    );
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use alloy::primitives::{address, aliases::U24};
+
+    use super::*;
+
+    fn tick(value: i32) -> I24 {
+        I24::try_from(value).expect("valid i24")
     }
 
-    fn log_state<C: Chain, P>(state: &PositionState, ctx: &StrategyContext<C, P>) -> Result<()> {
-        let sl_price = tick_to_price(state.stop_loss_tick, ctx.decimals0, ctx.decimals1)?;
-        let rt_price = tick_to_price(state.rebalance_trigger_tick, ctx.decimals0, ctx.decimals1)?;
+    fn state() -> PositionState {
+        PositionState {
+            position: PositionSnapshot {
+                token_id: U256::from(1),
+                token0: address!("0000000000000000000000000000000000000001"),
+                token1: address!("0000000000000000000000000000000000000002"),
+                fee: U24::from(3_000),
+                tick_lower: tick(0),
+                tick_upper: tick(200),
+                liquidity: 1,
+            },
+            stop_loss_tick: tick(0),
+            rebalance_tick: tick(200),
+        }
+    }
 
-        println!(
-            "Updated Strategy State:\n Token ID: {}\n Rebalance Trigger: {}\n Stop Loss: {}",
-            state.token_id, rt_price, sl_price,
+    #[test]
+    fn chooses_stop_rebalance_or_wait() {
+        assert_eq!(
+            evaluate_decision(&state(), tick(0), true),
+            Decision::StopLoss
         );
-        Ok(())
+        assert_eq!(
+            evaluate_decision(&state(), tick(200), true),
+            Decision::Rebalance
+        );
+        assert_eq!(evaluate_decision(&state(), tick(100), true), Decision::Wait);
     }
 }

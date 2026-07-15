@@ -3,6 +3,10 @@ use alloy::sol;
 sol! {
     #[sol(rpc)]
     interface IUniswapV3Pool {
+        function token0() external view returns (address);
+
+        function token1() external view returns (address);
+
         function slot0()
             external
             view
@@ -17,9 +21,9 @@ sol! {
             );
 
         function fee() external view returns (uint24);
-    
+
         function liquidity() external view returns (uint128);
-        
+
         function tickSpacing() external view returns (int24);
     }
 }

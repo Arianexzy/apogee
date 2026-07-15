@@ -1,76 +1,42 @@
-use crate::chains::traits::Chain;
-use crate::dex::uniswap_v3::position_manager::PositionManager;
-use crate::rpc_retry;
-use crate::utils::{
-    constants::*,
-    helpers::*,
-    tick_math::{price_to_tick, tick_to_price},
-};
 use alloy::{
+    network::Network,
     primitives::{Address, U256, aliases::I24},
     providers::Provider,
 };
-use eyre::Result;
-use tokio::time::{Duration, sleep};
+use eyre::{Result, eyre};
+use tokio::time::{MissedTickBehavior, interval};
 
-/// Executes a depth-dependent limit order strategy.
-///
-/// Designed for out-of-range positions placed below the current price (holding 100% stablecoin).
-/// The strategy monitors price movements to enter a position during a drawdown and exits
-/// only after specific depth conditions are met.
-///
-/// # Depth Mechanism
-/// Unlike a standard limit order, this strategy enforces a **minimum price penetration** requirement.
-/// The `profit_taker_price` acts as both the entry point and the exit target. However, the exit
-/// logic is disabled until the price drops significantly into the range (defined as 25% of the
-/// range width). This ensures the position accumulates sufficient tokens before attempting to sell
-/// on a rebound.
-///
-/// # Logic Flow
-/// 1. **Idle State:**
-///    - The position remains active on-chain but logically idle in the script.
-///    - The script polls the current tick until the price drops below `profit_taker_tick`.
-///
-/// 2. **Active State (Profit Taking Disabled):**
-///    - The price has entered the range; the position is converting stablecoin to the target token.
-///    - **Stop Loss:** Active. If the price drops below `stop_loss_tick`, the position closes immediately to limit losses.
-///    - **Profit Taker:** Disabled. If the price rebounds above `profit_taker_tick` before reaching the depth threshold, the position remains open.
-///
-/// 3. **Active State (Profit Taking Enabled):**
-///    - The price has dropped below the `enable_profit_tick` (calculated as 25% depth into the range).
-///    - The internal state updates `profit_taking_enabled` to `true`.
-///
-/// 4. **Exit Execution:**
-///    - **Rebound:** If the price rises back to `profit_taker_tick` AND `profit_taking_enabled` is true, the position closes (Profit).
-///    - **Stop Loss:** If the price continues to fall below `stop_loss_tick`, the position closes (Loss Mitigation).
-///
-/// # Arguments
-/// * `profit_taker_price` - The upper bound of the range. Acts as the entry trigger and the target exit price for a rebound.
-/// * `stop_loss_price` - The lower bound of the range. Acts as the hard floor to close the position if the price collapses.
-///
-/// # Goal
-/// To systematically enter a position during high volatility and capture fees/price appreciation on a mean-reverting bounce, while preventing premature exits on shallow price movements.
+use crate::{
+    chains::{Chain, receipt::DecodableReceipt},
+    dex::uniswap_v3::position_manager::PositionManager,
+    utils::rpc::retry_read,
+    utils::{
+        constants::STRATEGY_POLL_INTERVAL,
+        helpers::{
+            AssetPair, determine_rebalance_tick, determine_stop_loss_tick,
+            should_trigger_rebalance, should_trigger_stop_loss,
+        },
+        tick_math::{price_to_tick, tick_to_price},
+    },
+};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StrategyState {
-    /// Waiting for price to cross range
     Idle,
-    /// Position is activated. Holds activation time
     Active { profit_taking_enabled: bool },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Decision {
-    /// Do nothing, sleep and loop again
     Wait,
-    /// Switch from Idle to Active
-    ActivatePosition,
-    /// Price dipped low enough to justify closing on a rebound
+    Activate,
     EnableProfitTaker,
-    /// Exit strategy
-    CloseAndExit { reason: &'static str },
+    Close { reason: &'static str },
 }
 
+#[derive(Debug, Clone, Copy)]
 struct StrategyContext {
-    is_shitcoin: bool,
+    volatile_is_token0: bool,
     stop_loss_tick: I24,
     profit_taker_tick: I24,
     enable_profit_tick: I24,
@@ -80,7 +46,7 @@ pub struct StaticInactiveStrategy;
 
 impl StaticInactiveStrategy {
     pub async fn execute<C, P>(
-        pm: &PositionManager<C, P>,
+        manager: &PositionManager<C, P>,
         pool_address: Address,
         token_id: U256,
         stop_loss_price: Option<f64>,
@@ -89,165 +55,194 @@ impl StaticInactiveStrategy {
     where
         C: Chain,
         P: Provider<C::Network>,
+        <C::Network as Network>::ReceiptResponse: DecodableReceipt,
     {
-        // --- Setup Data ---
-        let pool_contract = pm.get_pool_contract(pool_address).await?;
-        let tick_spacing = rpc_retry!(pool_contract.tickSpacing().call())?;
-
-        let (token0, token1, tick_lower, tick_upper, _liquidity) =
-            pm.get_position(token_id).await?;
-        let decimals0 = pm.get_decimals(token0).await?;
-        let decimals1 = pm.get_decimals(token1).await?;
-
-        let is_shitcoin_token0 = !pm.chain.stable_coins().contains(&token0);
-
-        // --- Calculate Ticks ---
-        let stop_loss_tick = if let Some(price) = stop_loss_price {
-            price_to_tick(price, decimals0, decimals1, tick_spacing)?
-        } else {
-            determine_stop_loss_tick(is_shitcoin_token0, tick_lower, tick_upper)
+        let pool = manager.pool(pool_address).await?;
+        let position = manager.position(token_id).await?;
+        if position.token0 != pool.token0 || position.token1 != pool.token1 {
+            eyre::bail!("position tokens do not match the supplied pool");
+        }
+        let (decimals0, decimals1) = tokio::try_join!(
+            manager.decimals(position.token0),
+            manager.decimals(position.token1),
+        )?;
+        let pair = AssetPair::classify(
+            manager.chain().metadata().reference_assets,
+            position.token0,
+            position.token1,
+        )?;
+        let volatile_is_token0 = pair
+            .volatile_is_token0()
+            .ok_or_else(|| eyre!("inactive strategy requires one volatile asset"))?;
+        let stop_loss_tick = match stop_loss_price {
+            Some(price) => price_to_tick(price, decimals0, decimals1, pool.tick_spacing)?,
+            None => determine_stop_loss_tick(
+                volatile_is_token0,
+                position.tick_lower,
+                position.tick_upper,
+            ),
         };
-
-        let profit_taker_tick = if let Some(price) = profit_taker_price {
-            price_to_tick(price, decimals0, decimals1, tick_spacing)?
-        } else {
-            determine_rebalance_tick(is_shitcoin_token0, tick_lower, tick_upper)
+        let profit_taker_tick = match profit_taker_price {
+            Some(price) => price_to_tick(price, decimals0, decimals1, pool.tick_spacing)?,
+            None => determine_rebalance_tick(
+                volatile_is_token0,
+                position.tick_lower,
+                position.tick_upper,
+            ),
         };
-
-        // --- Calculate Enable Profit Taker Tick ---
-        let total_range = (profit_taker_tick - stop_loss_tick).abs();
-        let penetration_depth = total_range / I24::try_from(4)?; // 25% depth
-
-        let enable_profit_tick = if is_shitcoin_token0 {
-            // Price drops (Tick drops). Target is LOWER than entry.
-            profit_taker_tick - penetration_depth
+        let penetration = (profit_taker_tick - stop_loss_tick).abs() / I24::try_from(4)?;
+        let enable_profit_tick = if volatile_is_token0 {
+            profit_taker_tick - penetration
         } else {
-            // Price drops (Tick rises). Target is HIGHER than entry.
-            profit_taker_tick + penetration_depth
+            profit_taker_tick + penetration
         };
-
-        // --- Logging ---
-        let stop_loss_price = tick_to_price(stop_loss_tick, decimals0, decimals1)?;
-        let profit_taker_price = tick_to_price(profit_taker_tick, decimals0, decimals1)?;
-        let enable_profit_price = tick_to_price(enable_profit_tick, decimals0, decimals1)?;
-
-        println!(
-            "Position setup:\n Token ID: {} \n Profit Taker: {}\n  Stop Loss: {}\n  Enable Profit Price: {}\n  --- Starting rebalancer loop...",
-            token_id, profit_taker_price, stop_loss_price, enable_profit_price,
-        );
-
-        // --- Initialize State and Context ---
-        let mut state = StrategyState::Idle;
-
         let context = StrategyContext {
-            is_shitcoin: is_shitcoin_token0,
+            volatile_is_token0,
             stop_loss_tick,
             profit_taker_tick,
             enable_profit_tick,
         };
+        tracing::info!(
+            %token_id,
+            stop_loss = tick_to_price(stop_loss_tick, decimals0, decimals1)?,
+            profit_taker = tick_to_price(profit_taker_tick, decimals0, decimals1)?,
+            enable_profit = tick_to_price(enable_profit_tick, decimals0, decimals1)?,
+            "static inactive strategy started"
+        );
 
+        let mut state = StrategyState::Idle;
+        let mut ticker = interval(STRATEGY_POLL_INTERVAL);
+        ticker.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let pool_contract = manager.pool_contract(pool_address);
         loop {
-            let slot0 = rpc_retry!(pool_contract.slot0().call())?;
-            let current_tick = slot0.tick;
-
-            let decision = Self::evaluate_decision(&state, current_tick, &context);
-
-            match decision {
-                Decision::Wait => {
-                    // Do nothing, continue to sleep
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {
+                    tracing::info!(%token_id, "strategy stopped; position remains open");
+                    return Ok(());
                 }
-
-                Decision::ActivatePosition => {
-                    println!("Price crossed threshold. Rebalancer ACTIVATED.");
-                    // State transition to Active
-                    state = StrategyState::Active {
-                        profit_taking_enabled: false,
+                _ = ticker.tick() => {
+                    let current_tick = retry_read(|| async { pool_contract.slot0().call().await }).await?.tick;
+                    match evaluate_decision(state, current_tick, &context) {
+                        Decision::Wait => {}
+                        Decision::Activate => state = StrategyState::Active { profit_taking_enabled: false },
+                        Decision::EnableProfitTaker => {
+                            state = StrategyState::Active { profit_taking_enabled: true };
+                            tracing::info!(%token_id, "profit taker enabled");
+                        }
+                        Decision::Close { reason } => {
+                            tracing::warn!(reason, %token_id, "strategy closing position");
+                            manager.close_position(token_id).await?;
+                            return Ok(());
+                        }
                     }
-                }
-
-                Decision::EnableProfitTaker => {
-                    if let StrategyState::Active { .. } = state {
-                        println!("🎯 Sufficient price drop (25% depth). Profit taking ENABLED.");
-                        state = StrategyState::Active {
-                            profit_taking_enabled: true,
-                        };
-                    }
-                }
-
-                Decision::CloseAndExit { reason } => {
-                    println!("🚨{} triggered. Closing position...", reason);
-                    pm.close_position(token_id).await?;
-                    break;
                 }
             }
-
-            sleep(Duration::from_secs(LOOP_INTERVAL_TIME)).await;
         }
-
-        Ok(())
     }
+}
 
-    /// Determines the next action based on state and market data
-    fn evaluate_decision(
-        state: &StrategyState,
-        current_tick: I24,
-        ctx: &StrategyContext,
-    ) -> Decision {
-        match state {
-            // If idle, decide to activate
-            StrategyState::Idle => {
-                let is_price_below = if ctx.is_shitcoin {
-                    current_tick <= ctx.profit_taker_tick
-                } else {
-                    current_tick >= ctx.profit_taker_tick
-                };
-
-                if is_price_below {
-                    Decision::ActivatePosition
-                } else {
-                    Decision::Wait
-                }
-            }
-
-            // If active, check stop loss and profit taker
-            StrategyState::Active {
-                profit_taking_enabled,
-            } => {
-                // Check stop loss (Always active)
-                if should_trigger_stop_loss(ctx.is_shitcoin, current_tick, ctx.stop_loss_tick) {
-                    return Decision::CloseAndExit {
-                        reason: "Stop Loss",
-                    };
-                }
-
-                // Check if price has dipped low enough to activate profit taking
-                if !profit_taking_enabled {
-                    let deep_enough = if ctx.is_shitcoin {
-                        current_tick <= ctx.enable_profit_tick
-                    } else {
-                        current_tick >= ctx.enable_profit_tick
-                    };
-
-                    if deep_enough {
-                        return Decision::EnableProfitTaker;
-                    }
-                }
-
-                // Check profit taker (only if price has dipped low enough)
-                if *profit_taking_enabled {
-                    if should_trigger_rebalance(
-                        ctx.is_shitcoin,
-                        current_tick,
-                        ctx.profit_taker_tick,
-                    ) {
-                        return Decision::CloseAndExit {
-                            reason: "Profit Taker",
-                        };
-                    }
-                }
-
+fn evaluate_decision(
+    state: StrategyState,
+    current_tick: I24,
+    context: &StrategyContext,
+) -> Decision {
+    match state {
+        StrategyState::Idle => {
+            let crossed_entry = if context.volatile_is_token0 {
+                current_tick <= context.profit_taker_tick
+            } else {
+                current_tick >= context.profit_taker_tick
+            };
+            if crossed_entry {
+                Decision::Activate
+            } else {
                 Decision::Wait
             }
         }
+        StrategyState::Active {
+            profit_taking_enabled,
+        } => {
+            if should_trigger_stop_loss(
+                context.volatile_is_token0,
+                current_tick,
+                context.stop_loss_tick,
+            ) {
+                return Decision::Close {
+                    reason: "stop loss",
+                };
+            }
+            let deep_enough = if context.volatile_is_token0 {
+                current_tick <= context.enable_profit_tick
+            } else {
+                current_tick >= context.enable_profit_tick
+            };
+            if !profit_taking_enabled && deep_enough {
+                return Decision::EnableProfitTaker;
+            }
+            if profit_taking_enabled
+                && should_trigger_rebalance(
+                    context.volatile_is_token0,
+                    current_tick,
+                    context.profit_taker_tick,
+                )
+            {
+                return Decision::Close {
+                    reason: "profit taker",
+                };
+            }
+            Decision::Wait
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tick(value: i32) -> I24 {
+        I24::try_from(value).expect("valid i24")
+    }
+
+    fn context() -> StrategyContext {
+        StrategyContext {
+            volatile_is_token0: true,
+            stop_loss_tick: tick(0),
+            profit_taker_tick: tick(100),
+            enable_profit_tick: tick(75),
+        }
+    }
+
+    #[test]
+    fn follows_inactive_lifecycle() {
+        assert_eq!(
+            evaluate_decision(StrategyState::Idle, tick(101), &context()),
+            Decision::Wait
+        );
+        assert_eq!(
+            evaluate_decision(StrategyState::Idle, tick(100), &context()),
+            Decision::Activate
+        );
+        assert_eq!(
+            evaluate_decision(
+                StrategyState::Active {
+                    profit_taking_enabled: false
+                },
+                tick(75),
+                &context(),
+            ),
+            Decision::EnableProfitTaker
+        );
+        assert_eq!(
+            evaluate_decision(
+                StrategyState::Active {
+                    profit_taking_enabled: true
+                },
+                tick(100),
+                &context(),
+            ),
+            Decision::Close {
+                reason: "profit taker"
+            }
+        );
     }
 }
