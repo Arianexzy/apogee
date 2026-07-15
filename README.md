@@ -1,6 +1,6 @@
 # Apogee
 
-Apogee is a Rust CLI for inspecting Uniswap V3 pools, managing concentrated-liquidity NFT positions, liquidating inventory through the OKX DEX API, and running automated position strategies on Base, Arbitrum, Polygon, and BNB Chain.
+Apogee is a Rust CLI for inspecting Uniswap V3 pools, managing concentrated-liquidity NFT positions, liquidating inventory through the OKX DEX API, and running automated position strategies on Ethereum mainnet, Base, Arbitrum, Polygon, and BNB Chain.
 
 > Apogee submits irreversible on-chain transactions. Verify chain, pool, token, amount, and slippage settings with a small wallet before using meaningful capital.
 
@@ -36,6 +36,7 @@ Required RPC variables:
 ARBITRUM_HTTP_RPC_URL
 BASE_HTTP_RPC_URL
 BNB_HTTP_RPC_URL
+ETHEREUM_HTTP_RPC_URL
 POLYGON_HTTP_RPC_URL
 ```
 
@@ -54,7 +55,7 @@ Never commit `.env`, keystore files, private keys, or API credentials.
 
 ## Command Overview
 
-All chain-dependent commands accept `--chain base|arbitrum|polygon|bnb`.
+All chain-dependent commands accept `--chain ethereum|base|arbitrum|polygon|bnb`.
 
 ```bash
 # Validate configured RPC endpoints
@@ -138,7 +139,7 @@ Interactive key/password entry is preferred because CLI flags may be visible in 
 - `src/contracts/` contains compile-time `sol!` bindings.
 - `archive/` is historical and is not compiled or covered by quality gates.
 
-Base uses the Optimism network type; Arbitrum uses Ethereum; Polygon and BNB use `AnyNetwork`. Independent reads are concurrent, idempotent reads use bounded backoff, and writes are sequenced by confirmed receipts rather than fixed sleeps.
+Base uses the Optimism network type; Ethereum mainnet and Arbitrum use Ethereum; Polygon and BNB use `AnyNetwork`. Independent reads are concurrent, idempotent reads use bounded backoff, and writes are sequenced by confirmed receipts rather than fixed sleeps.
 
 ## Development
 
@@ -172,6 +173,6 @@ The Docker build uses the locked dependency graph and a pinned Rust/cargo-chef i
 
 - Mainnet chain IDs and contract addresses are compiled into the binary; RPC chain ID is verified at startup.
 - Default swap and auto-derived mint tolerance is 0.5%.
-- Base/BNB wait for one confirmation with a 60-second timeout; Arbitrum/Polygon wait for two confirmations with a 120-second timeout.
+- Base/BNB wait for one confirmation with a 60-second timeout; Ethereum mainnet, Arbitrum, and Polygon wait for two confirmations with a 120-second timeout.
 - A missing CoinGecko price is reported as unavailable rather than valued at zero.
 - The software is experimental and provides no guarantee of profitability, availability, or protection from MEV, token taxes, smart-contract risk, or API/RPC failures.

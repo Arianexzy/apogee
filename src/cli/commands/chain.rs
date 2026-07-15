@@ -56,6 +56,7 @@ impl PoolCommands {
             SupportedChain::Arbitrum(chain) => inspect_pool(chain, pool_address).await,
             SupportedChain::Base(chain) => inspect_pool(chain, pool_address).await,
             SupportedChain::Bnb(chain) => inspect_pool(chain, pool_address).await,
+            SupportedChain::Ethereum(chain) => inspect_pool(chain, pool_address).await,
             SupportedChain::Polygon(chain) => inspect_pool(chain, pool_address).await,
         }
     }
@@ -118,6 +119,7 @@ impl PositionCommands {
             SupportedChain::Arbitrum(chain) => execute_position(chain, self).await,
             SupportedChain::Base(chain) => execute_position(chain, self).await,
             SupportedChain::Bnb(chain) => execute_position(chain, self).await,
+            SupportedChain::Ethereum(chain) => execute_position(chain, self).await,
             SupportedChain::Polygon(chain) => execute_position(chain, self).await,
         }
     }
@@ -169,6 +171,7 @@ impl SwapCommands {
             SupportedChain::Arbitrum(chain) => execute_swap(chain, self).await,
             SupportedChain::Base(chain) => execute_swap(chain, self).await,
             SupportedChain::Bnb(chain) => execute_swap(chain, self).await,
+            SupportedChain::Ethereum(chain) => execute_swap(chain, self).await,
             SupportedChain::Polygon(chain) => execute_swap(chain, self).await,
         }
     }
@@ -223,6 +226,7 @@ impl StrategyCommands {
             SupportedChain::Arbitrum(chain) => execute_strategy(chain, self).await,
             SupportedChain::Base(chain) => execute_strategy(chain, self).await,
             SupportedChain::Bnb(chain) => execute_strategy(chain, self).await,
+            SupportedChain::Ethereum(chain) => execute_strategy(chain, self).await,
             SupportedChain::Polygon(chain) => execute_strategy(chain, self).await,
         }
     }
@@ -244,6 +248,7 @@ impl DoctorArgs {
             ChainName::Arbitrum,
             ChainName::Base,
             ChainName::Bnb,
+            ChainName::Ethereum,
             ChainName::Polygon,
         ]
         .into_iter()
@@ -450,6 +455,7 @@ async fn check_named_chain(name: ChainName) -> Result<()> {
         SupportedChain::Arbitrum(chain) => check_chain(chain).await,
         SupportedChain::Base(chain) => check_chain(chain).await,
         SupportedChain::Bnb(chain) => check_chain(chain).await,
+        SupportedChain::Ethereum(chain) => check_chain(chain).await,
         SupportedChain::Polygon(chain) => check_chain(chain).await,
     }
 }

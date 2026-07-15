@@ -8,7 +8,8 @@ use eyre::{Context, Result};
 
 use crate::{
     chains::{
-        arbitrum::ArbitrumNetwork, base::BaseNetwork, bnb::BnbNetwork, polygon::PolygonNetwork,
+        arbitrum::ArbitrumNetwork, base::BaseNetwork, bnb::BnbNetwork, ethereum::EthereumNetwork,
+        polygon::PolygonNetwork,
     },
     config::app::Signer,
 };
@@ -45,6 +46,7 @@ pub enum ChainName {
     Arbitrum,
     Base,
     Bnb,
+    Ethereum,
     Polygon,
 }
 
@@ -55,6 +57,7 @@ impl ChainName {
             Self::Arbitrum => "ARBITRUM_HTTP_RPC_URL",
             Self::Base => "BASE_HTTP_RPC_URL",
             Self::Bnb => "BNB_HTTP_RPC_URL",
+            Self::Ethereum => "ETHEREUM_HTTP_RPC_URL",
             Self::Polygon => "POLYGON_HTTP_RPC_URL",
         }
     }
@@ -78,6 +81,7 @@ impl fmt::Display for ChainName {
             Self::Arbitrum => "arbitrum",
             Self::Base => "base",
             Self::Bnb => "bnb",
+            Self::Ethereum => "ethereum",
             Self::Polygon => "polygon",
         })
     }
@@ -91,6 +95,7 @@ impl FromStr for ChainName {
             "arbitrum" => Ok(Self::Arbitrum),
             "base" => Ok(Self::Base),
             "bnb" => Ok(Self::Bnb),
+            "ethereum" => Ok(Self::Ethereum),
             "polygon" => Ok(Self::Polygon),
             _ => eyre::bail!("unsupported chain: {value}"),
         }
@@ -102,6 +107,7 @@ pub enum SupportedChain {
     Arbitrum(ArbitrumNetwork),
     Base(BaseNetwork),
     Bnb(BnbNetwork),
+    Ethereum(EthereumNetwork),
     Polygon(PolygonNetwork),
 }
 
@@ -111,6 +117,7 @@ impl SupportedChain {
             ChainName::Arbitrum => Ok(Self::Arbitrum(ArbitrumNetwork::from_env()?)),
             ChainName::Base => Ok(Self::Base(BaseNetwork::from_env()?)),
             ChainName::Bnb => Ok(Self::Bnb(BnbNetwork::from_env()?)),
+            ChainName::Ethereum => Ok(Self::Ethereum(EthereumNetwork::from_env()?)),
             ChainName::Polygon => Ok(Self::Polygon(PolygonNetwork::from_env()?)),
         }
     }
@@ -187,7 +194,11 @@ mod tests {
             "BASE".parse::<ChainName>().expect("valid chain"),
             ChainName::Base
         );
-        assert!("ethereum".parse::<ChainName>().is_err());
+        assert_eq!(
+            "ETHEREUM".parse::<ChainName>().expect("valid chain"),
+            ChainName::Ethereum
+        );
+        assert!("mainnet".parse::<ChainName>().is_err());
     }
 
     #[tokio::test]

@@ -2,6 +2,7 @@ pub mod addresses;
 pub mod arbitrum;
 pub mod base;
 pub mod bnb;
+pub mod ethereum;
 pub mod polygon;
 pub mod receipt;
 pub mod traits;
