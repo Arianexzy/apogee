@@ -1,3 +1,52 @@
+//! Perpetual range-following strategy for an existing Uniswap V3 position.
+//!
+//! This strategy is intended for a pair containing exactly one configured reference
+//! asset and one volatile asset. It keeps the position's original tick width but
+//! moves that range after favorable price expansion so liquidity can continue
+//! earning fees near the market. An adverse boundary closes the position instead.
+//!
+//! # Trigger direction
+//!
+//! Uniswap ticks express token1 per token0, so the comparison direction depends on
+//! which token is volatile:
+//!
+//! - Volatile token0: the lower tick is the stop loss and the upper tick rebalances.
+//! - Volatile token1: the upper tick is the stop loss and the lower tick rebalances.
+//!
+//! The second case looks reversed when thinking in USD terms because token1-per-token0
+//! is the inverse quote when token0 is the reference asset. The shared helper functions
+//! encode this direction consistently for all strategies.
+//!
+//! # Lifecycle
+//!
+//! 1. Validate that the NFT's tokens and fee tier match the supplied pool.
+//! 2. Poll the pool every [`STRATEGY_POLL_INTERVAL`].
+//! 3. Close on the adverse range boundary. Closing removes liquidity, collects it,
+//!    swaps the collected volatile amount to the chain settlement asset, and burns
+//!    the empty NFT.
+//! 4. Rebalance on the favorable range boundary:
+//!    - remove all liquidity and collect the proceeds;
+//!    - swap half of the collected reference amount into the volatile token;
+//!    - measure the actual volatile balance increase from that confirmed swap;
+//!    - mint a new NFT with the original tick width centered on the observed tick;
+//!    - apply configured slippage minima and then try to burn the old empty NFT;
+//!    - replace the in-memory state with the newly minted position.
+//!
+//! Only the amounts collected from the managed NFT and the measured swap output are
+//! assigned to the new mint. Unrelated wallet balances are deliberately excluded.
+//!
+//! # Transaction and operational safety
+//!
+//! The rebalance is a sequence of confirmed transactions, not an atomic operation.
+//! After liquidity is removed, a swap or mint can still fail and leave assets in the
+//! wallet. The strategy returns the error instead of blindly retrying a write. If the
+//! new NFT is successfully minted but burning the old empty NFT fails, monitoring
+//! continues with the new NFT and logs the cleanup failure.
+//!
+//! `Ctrl-C` stops the runner without closing the active position. Restarting with the
+//! current token ID reconstructs trigger state from chain data. Polling and transaction
+//! latency mean execution can occur beyond the exact boundary price.
+
 use alloy::{
     network::Network,
     primitives::{Address, U256, aliases::I24},
@@ -25,11 +74,15 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Decision {
+    /// Current price remains between the adverse and favorable boundaries.
     Wait,
+    /// The adverse boundary was crossed; unwind to the settlement asset.
     StopLoss,
+    /// The favorable boundary was crossed; move the range around current price.
     Rebalance,
 }
 
+/// On-chain position data plus the two directional boundary decisions derived from it.
 #[derive(Debug, Clone, Copy)]
 struct PositionState {
     position: PositionSnapshot,
@@ -37,9 +90,15 @@ struct PositionState {
     rebalance_tick: I24,
 }
 
+/// Runs the perpetual range-following policy described in this module.
 pub struct DynamicStrategy;
 
 impl DynamicStrategy {
+    /// Monitors `initial_token_id` until it stops, errors, or reaches its stop loss.
+    ///
+    /// A favorable boundary can replace the original NFT with a newly minted token ID;
+    /// subsequent iterations automatically monitor that new position. The caller must
+    /// supply the pool that owns the NFT's token pair and fee tier.
     pub async fn execute<C, P>(
         manager: &PositionManager<C, P>,
         pool_address: Address,
@@ -118,6 +177,7 @@ fn evaluate_decision(
     current_tick: I24,
     volatile_is_token0: bool,
 ) -> Decision {
+    // Stop loss wins if unusual configuration or a large gap satisfies both bounds.
     if should_trigger_stop_loss(volatile_is_token0, current_tick, state.stop_loss_tick) {
         Decision::StopLoss
     } else if should_trigger_rebalance(volatile_is_token0, current_tick, state.rebalance_tick) {
@@ -139,6 +199,8 @@ where
     P: Provider<C::Network>,
     <C::Network as Network>::ReceiptResponse: DecodableReceipt,
 {
+    // Every write below waits for its own successful receipt. Do not retry this
+    // sequence wholesale: an earlier step may already have changed wallet state.
     manager
         .decrease_liquidity(position.token_id, position.liquidity)
         .await?;
@@ -159,6 +221,8 @@ where
             collected.amount1,
         )
     };
+    // The half-reference policy is intentionally simple and is not a quote-derived
+    // optimal-liquidity calculation. Any unused amount remains in the wallet.
     let swap_amount = reference_amount / U256::from(2);
     let acquired_volatile = if swap_amount == U256::ZERO {
         U256::ZERO
@@ -179,6 +243,7 @@ where
         (remaining_reference, total_volatile)
     };
 
+    // Preserve the strategy's risk/fee width while following the current market.
     let width = position.tick_upper - position.tick_lower;
     let half_width = width / I24::try_from(2)?;
     let tick_lower = snap_tick(current_tick - half_width, tick_spacing)?;

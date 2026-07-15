@@ -1,3 +1,52 @@
+//! Depth-gated rebound exit for an existing, normally out-of-range position.
+//!
+//! This strategy models a staged limit-order-like entry during a drawdown. The NFT
+//! remains on-chain throughout; "idle" and "active" are local monitoring states, not
+//! separate contract states. A shallow touch of the range is not enough to enable a
+//! profitable rebound exit: price must first penetrate 25% of the configured tick
+//! interval toward the stop loss.
+//!
+//! # Boundaries and quote direction
+//!
+//! The pair must contain one configured reference asset and one volatile asset.
+//! Explicit prices are token1-per-token0 values snapped to pool tick spacing. Omitted
+//! values use the position's adverse and favorable boundaries:
+//!
+//! - Volatile token0: stop loss is the lower tick and entry/rebound is the upper tick.
+//! - Volatile token1: stop loss is the upper tick and entry/rebound is the lower tick.
+//!
+//! The 25% threshold is calculated in tick space, which is logarithmic; it is not a
+//! 25% arithmetic price move.
+//!
+//! # State machine
+//!
+//! ```text
+//! Idle
+//!   -- adverse crossing of profit_taker_tick --> Active(disabled)
+//! Active(disabled)
+//!   -- reaches 25% penetration -------------> Active(enabled)
+//! Active(disabled|enabled)
+//!   -- reaches stop_loss_tick --------------> Close
+//! Active(enabled)
+//!   -- rebounds to profit_taker_tick --------> Close
+//! ```
+//!
+//! While idle, the runner only looks for activation. Once active, the stop loss is
+//! always enforced. Before the depth gate is enabled, a rebound to the entry boundary
+//! deliberately does nothing; this prevents a shallow range touch from immediately
+//! closing. After the gate is enabled, the same rebound boundary becomes the exit.
+//!
+//! Closing removes liquidity, collects proceeds, swaps only the collected volatile
+//! amount into the chain settlement asset, and burns the empty NFT.
+//!
+//! # Operational behavior
+//!
+//! The state machine lives in memory. Restarting resets it to `Idle`, even if price had
+//! previously enabled profit taking. `Ctrl-C` stops monitoring and leaves the NFT open.
+//! Pool reads are retried, writes are never blindly resubmitted, and polling/receipt
+//! latency can move execution beyond a boundary. Closing is non-atomic and can leave
+//! withdrawn assets in the wallet if a later transaction fails.
+
 use alloy::{
     network::Network,
     primitives::{Address, U256, aliases::I24},
@@ -22,18 +71,25 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum StrategyState {
+    /// Waiting for price to enter the range in the adverse direction.
     Idle,
+    /// Entry occurred; the rebound exit may still be gated by penetration depth.
     Active { profit_taking_enabled: bool },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Decision {
+    /// No state transition or exit is required.
     Wait,
+    /// Price entered the managed range; begin enforcing active-state rules.
     Activate,
+    /// Sufficient depth was reached; a rebound may now close the position.
     EnableProfitTaker,
+    /// Fully unwind the position for the supplied reason.
     Close { reason: &'static str },
 }
 
+/// Directional thresholds derived once when the strategy starts.
 #[derive(Debug, Clone, Copy)]
 struct StrategyContext {
     volatile_is_token0: bool,
@@ -42,9 +98,16 @@ struct StrategyContext {
     enable_profit_tick: I24,
 }
 
+/// Runs the depth-gated rebound policy described in this module.
 pub struct StaticInactiveStrategy;
 
 impl StaticInactiveStrategy {
+    /// Monitors one NFT until closure, interruption, or error.
+    ///
+    /// Optional stop-loss and profit-taker prices replace the corresponding position
+    /// boundaries. This runner is intended for an inactive position but does not infer
+    /// or reject its initial in-range status; the caller is responsible for choosing
+    /// the appropriate static strategy.
     pub async fn execute<C, P>(
         manager: &PositionManager<C, P>,
         pool_address: Address,
@@ -90,6 +153,7 @@ impl StaticInactiveStrategy {
                 position.tick_upper,
             ),
         };
+        // The depth gate is one quarter of the tick distance from entry to stop.
         let penetration = (profit_taker_tick - stop_loss_tick).abs() / I24::try_from(4)?;
         let enable_profit_tick = if volatile_is_token0 {
             profit_taker_tick - penetration
@@ -148,6 +212,8 @@ fn evaluate_decision(
 ) -> Decision {
     match state {
         StrategyState::Idle => {
+            // Entry direction flips with token order because ticks always quote
+            // token1 per token0.
             let crossed_entry = if context.volatile_is_token0 {
                 current_tick <= context.profit_taker_tick
             } else {
@@ -162,6 +228,7 @@ fn evaluate_decision(
         StrategyState::Active {
             profit_taking_enabled,
         } => {
+            // Risk control is checked before enabling or taking profit.
             if should_trigger_stop_loss(
                 context.volatile_is_token0,
                 current_tick,

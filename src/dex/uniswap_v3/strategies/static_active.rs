@@ -1,3 +1,47 @@
+//! Time-limited exit policy for an existing, normally in-range Uniswap V3 position.
+//!
+//! Unlike the dynamic strategy, this strategy never mints a replacement range. It
+//! watches fixed exit boundaries, tightens one boundary halfway through the allowed
+//! lifetime, and fully closes the NFT when an exit condition wins.
+//!
+//! # Boundaries and token order
+//!
+//! The position must contain exactly one configured reference asset and one volatile
+//! asset. Explicit prices are human-readable token1-per-token0 values and are snapped
+//! to pool tick spacing. When a price is omitted, the position boundary is used:
+//!
+//! - Volatile token0: lower tick is stop loss; upper tick is profit taker.
+//! - Volatile token1: upper tick is stop loss; lower tick is profit taker.
+//!
+//! This inversion is intentional because Uniswap always quotes token1 per token0.
+//!
+//! # Lifecycle and decision precedence
+//!
+//! 1. Validate the NFT/pool token pair and derive the initial boundaries.
+//! 2. Start an in-process timer and poll every [`STRATEGY_POLL_INTERVAL`].
+//! 3. For every sample, evaluate conditions in this order:
+//!    - maximum duration;
+//!    - stop loss;
+//!    - profit taker;
+//!    - one-time halfway tightening;
+//!    - wait.
+//! 4. At half duration, compare the current tick with the position midpoint:
+//!    - on the favorable side, move the stop loss to the midpoint to protect gains;
+//!    - on the adverse side, move the profit taker to the midpoint to seek an earlier exit.
+//! 5. On any close decision, remove liquidity, collect proceeds, swap only the
+//!    collected volatile amount to the settlement asset, and burn the empty NFT.
+//!
+//! Tightening changes only this process's in-memory thresholds; it does not place an
+//! on-chain order. Restarting the process resets elapsed time and reconstructs the
+//! original thresholds, so process supervision must account for that behavior.
+//!
+//! # Operational behavior
+//!
+//! `Ctrl-C` exits without closing the position. Read failures use bounded retries;
+//! transaction submissions do not. Polling and confirmation latency can execute past
+//! a configured price or duration. A close is also a multi-transaction, non-atomic
+//! workflow, so a later failure may leave withdrawn assets in the wallet.
+
 use std::time::Duration;
 
 use alloy::{
@@ -24,10 +68,13 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LifecycleStage {
+    /// Initial thresholds are active and halfway tightening has not occurred.
     Initial,
+    /// One boundary was moved to the midpoint; no further tightening is allowed.
     Tightened,
 }
 
+/// Mutable thresholds and lifecycle stage for the active runner.
 #[derive(Debug, Clone, Copy)]
 struct ActiveState {
     stop_loss_tick: I24,
@@ -35,6 +82,7 @@ struct ActiveState {
     stage: LifecycleStage,
 }
 
+/// Immutable direction and timing values derived during startup.
 #[derive(Debug, Clone, Copy)]
 struct StrategyContext {
     volatile_is_token0: bool,
@@ -45,14 +93,23 @@ struct StrategyContext {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Decision {
+    /// No threshold or time transition was reached.
     Wait,
+    /// Update local boundaries once at half duration.
     TightenStops { stop_loss: I24, profit_taker: I24 },
+    /// Fully unwind the managed position for the supplied reason.
     Close { reason: &'static str },
 }
 
+/// Runs the time-decaying static exit policy described in this module.
 pub struct StaticActiveStrategy;
 
 impl StaticActiveStrategy {
+    /// Monitors one NFT until closure, interruption, or error.
+    ///
+    /// `stop_loss_price` and `profit_taker_price` override the corresponding range
+    /// boundaries. `max_duration_minutes` must be non-zero and begins when this process
+    /// starts, not when the NFT was minted.
     pub async fn execute<C, P>(
         manager: &PositionManager<C, P>,
         pool_address: Address,
@@ -169,6 +226,8 @@ fn evaluate_decision(
     elapsed: Duration,
     context: &StrategyContext,
 ) -> Decision {
+    // Exit checks precede tightening so an already-crossed boundary cannot be
+    // weakened by the halfway transition.
     if elapsed >= context.max_duration {
         return Decision::Close {
             reason: "maximum duration",
@@ -193,6 +252,8 @@ fn evaluate_decision(
         };
     }
     if state.stage == LifecycleStage::Initial && elapsed >= context.tighten_after {
+        // "Healthy" means favorable for the volatile asset. Tick direction flips
+        // when that asset is token1 because the pool quote is token1 per token0.
         let price_is_healthy = if context.volatile_is_token0 {
             current_tick >= context.midpoint_tick
         } else {
