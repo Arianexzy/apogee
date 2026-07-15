@@ -1,4 +1,4 @@
-pub mod cli;
+mod app;
 pub mod commands;
 
-pub use cli::run;
+pub use app::run;

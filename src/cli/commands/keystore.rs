@@ -1,15 +1,18 @@
-use alloy::{hex, signers::local::PrivateKeySigner};
-use clap::Subcommand;
-use eyre::Result;
-use rand::thread_rng;
-use serde::{Deserialize, Serialize};
 use std::{
     fs,
     io::{self, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
-#[derive(Subcommand)]
+use alloy::{hex, signers::local::PrivateKeySigner};
+use clap::Subcommand;
+use eyre::{Context, Result};
+use rand::{Rng, thread_rng};
+use serde::{Deserialize, Serialize};
+
+use crate::config::app::validate_keystore_name;
+
+#[derive(Debug, Subcommand)]
 pub enum KeystoreCommands {
     Create {
         name: String,
@@ -17,14 +20,13 @@ pub enum KeystoreCommands {
         private_key: Option<String>,
         #[arg(long)]
         password: Option<String>,
+        #[arg(long)]
+        force: bool,
     },
-
     List,
-
     Info {
         name: String,
     },
-
     Delete {
         name: String,
         #[arg(long)]
@@ -33,88 +35,45 @@ pub enum KeystoreCommands {
 }
 
 impl KeystoreCommands {
-    pub async fn handle_keystore(self) -> Result<()> {
-        let keystore_service = KeystoreService::new()?;
-
+    pub fn handle(self) -> Result<()> {
+        let service = KeystoreService::new()?;
         match self {
-            KeystoreCommands::Create {
+            Self::Create {
                 name,
                 private_key,
                 password,
+                force,
             } => {
-                let key = Self::get_private_key(private_key)?;
-                let pwd = Self::get_password(password)?;
-
-                keystore_service.create(&name, &key, &pwd).await?;
-                println!("✅ Keystore '{}' created", name);
+                let key = private_key.map_or_else(prompt_private_key, Ok)?;
+                let password = password.map_or_else(prompt_password, Ok)?;
+                let address = service.create(&name, &key, &password, force)?;
+                println!("Created keystore '{name}' for {address}");
             }
-
-            KeystoreCommands::List => {
-                let keystores = keystore_service.list()?;
-                if keystores.is_empty() {
-                    println!("No keystores found");
-                } else {
-                    println!("Keystores:");
-                    for name in keystores {
-                        println!("  • {}", name);
-                    }
+            Self::List => {
+                for name in service.list()? {
+                    println!("{name}");
                 }
             }
-
-            KeystoreCommands::Info { name } => {
-                let info = keystore_service.info(&name)?;
-                println!("Keystore: {}", name);
+            Self::Info { name } => {
+                let info = service.info(&name)?;
+                println!("Name: {name}");
                 println!("Address: {}", info.address);
                 println!("Created: {}", info.created);
             }
-
-            KeystoreCommands::Delete { name, force } => {
-                if !force {
-                    print!("Delete keystore '{}'? (y/N): ", name);
-                    io::stdout().flush()?;
-                    let mut input = String::new();
-                    io::stdin().read_line(&mut input)?;
-                    if !input.trim().to_lowercase().starts_with('y') {
-                        println!("Cancelled");
-                        return Ok(());
-                    }
+            Self::Delete { name, force } => {
+                if force || confirm_delete(&name)? {
+                    service.delete(&name)?;
+                    println!("Deleted keystore '{name}'");
+                } else {
+                    println!("Cancelled");
                 }
-                keystore_service.delete(&name)?;
-                println!("✅ Keystore '{}' deleted", name);
             }
         }
-
         Ok(())
-    }
-
-    fn get_private_key(key: Option<String>) -> Result<String> {
-        match key {
-            Some(k) => Ok(k),
-            None => {
-                use rpassword::read_password;
-                print!("Private key (without 0x): ");
-                io::stdout().flush()?;
-                let input = read_password()?;
-                Ok(input.trim().to_string())
-            }
-        }
-    }
-
-    fn get_password(password: Option<String>) -> Result<String> {
-        match password {
-            Some(p) => Ok(p),
-            None => {
-                use rpassword::read_password;
-                print!("Password: ");
-                io::stdout().flush()?;
-                let input = read_password()?;
-                Ok(input.trim().to_string())
-            }
-        }
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct KeystoreInfo {
     pub address: String,
     pub created: String,
@@ -126,94 +85,209 @@ pub struct KeystoreService {
 
 impl KeystoreService {
     pub fn new() -> Result<Self> {
-        let dir = PathBuf::from("keystore");
+        Self::at("keystore")
+    }
+
+    pub fn at(path: impl AsRef<Path>) -> Result<Self> {
+        let dir = path.as_ref().to_path_buf();
         fs::create_dir_all(&dir)?;
         Ok(Self { dir })
     }
 
-    pub async fn create(&self, name: &str, private_key: &str, password: &str) -> Result<()> {
+    pub fn create(
+        &self,
+        name: &str,
+        private_key: &str,
+        password: &str,
+        force: bool,
+    ) -> Result<alloy::primitives::Address> {
+        validate_keystore_name(name)?;
+        let target = self.keystore_path(name)?;
+        if target.exists() && !force {
+            eyre::bail!("keystore '{name}' already exists; pass --force to replace it");
+        }
+        if password.is_empty() {
+            eyre::bail!("keystore password must not be empty");
+        }
+
         let clean_key = private_key.strip_prefix("0x").unwrap_or(private_key);
         let key_bytes: [u8; 32] = hex::decode(clean_key)?
             .try_into()
-            .map_err(|_| eyre::eyre!("Invalid private key length"))?;
-
-        let filename = format!("{}.json", name);
+            .map_err(|_| eyre::eyre!("private key must contain exactly 32 bytes"))?;
+        let temporary_name = format!(".{name}.{:016x}.tmp", thread_rng().r#gen::<u64>());
+        let temporary_path = self.dir.join(&temporary_name);
         let mut rng = thread_rng();
-
-        let (wallet, _) = PrivateKeySigner::encrypt_keystore(
+        let encrypted = PrivateKeySigner::encrypt_keystore(
             &self.dir,
             &mut rng,
             key_bytes,
-            password.to_string(),
-            Some(&filename),
-        )?;
+            password,
+            Some(&temporary_name),
+        );
+        let (wallet, _) = match encrypted {
+            Ok(encrypted) => encrypted,
+            Err(error) => {
+                let _ = fs::remove_file(&temporary_path);
+                return Err(error).wrap_err("failed to encrypt keystore");
+            }
+        };
 
-        // Verify it works
-        let path = self.dir.join(&filename);
-        let recovered = PrivateKeySigner::decrypt_keystore(&path, password)?;
-
+        let recovered = PrivateKeySigner::decrypt_keystore(&temporary_path, password);
+        let recovered = match recovered {
+            Ok(recovered) => recovered,
+            Err(error) => {
+                let _ = fs::remove_file(&temporary_path);
+                return Err(error).wrap_err("keystore verification failed");
+            }
+        };
         if wallet.address() != recovered.address() {
-            return Err(eyre::eyre!("Keystore verification failed"));
+            let _ = fs::remove_file(&temporary_path);
+            eyre::bail!("keystore verification returned a different wallet address");
+        }
+        if let Err(error) = secure_permissions(&temporary_path) {
+            let _ = fs::remove_file(&temporary_path);
+            return Err(error).wrap_err("failed to secure temporary keystore permissions");
         }
 
-        Ok(())
+        if let Err(error) = replace_file(&temporary_path, &target) {
+            let _ = fs::remove_file(&temporary_path);
+            return Err(error).wrap_err("failed to install verified keystore");
+        }
+        Ok(wallet.address())
     }
 
     pub fn list(&self) -> Result<Vec<String>> {
-        let mut names = Vec::new();
-
-        if !self.dir.exists() {
-            return Ok(names);
-        }
-
-        for entry in fs::read_dir(&self.dir)? {
-            let path = entry?.path();
-            if path.extension().and_then(|s| s.to_str()) == Some("json") {
-                if let Some(stem) = path.file_stem().and_then(|s| s.to_str()) {
-                    names.push(stem.to_string());
-                }
-            }
-        }
-
-        names.sort();
+        let mut names = fs::read_dir(&self.dir)?
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| {
+                path.extension().and_then(|extension| extension.to_str()) == Some("json")
+            })
+            .filter_map(|path| {
+                path.file_stem()
+                    .and_then(|stem| stem.to_str())
+                    .map(ToOwned::to_owned)
+            })
+            .collect::<Vec<_>>();
+        names.sort_unstable();
         Ok(names)
     }
 
     pub fn info(&self, name: &str) -> Result<KeystoreInfo> {
-        let path = self.keystore_path(name);
-
-        if !path.exists() {
-            return Err(eyre::eyre!("Keystore '{}' not found", name));
-        }
-
-        let contents = fs::read_to_string(&path)?;
+        let path = self.keystore_path(name)?;
+        let contents = fs::read_to_string(&path)
+            .wrap_err_with(|| format!("keystore '{name}' was not found"))?;
         let data: serde_json::Value = serde_json::from_str(&contents)?;
-
-        let address = data["address"]
-            .as_str()
-            .ok_or_else(|| eyre::eyre!("Invalid keystore format"))?;
-
-        let metadata = fs::metadata(&path)?;
-        let created = format!("{:?}", metadata.created()?);
-
+        let address = data
+            .get("address")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| eyre::eyre!("keystore does not contain an address"))?;
+        let address = address
+            .parse::<alloy::primitives::Address>()
+            .wrap_err("keystore contains an invalid address")?;
+        let metadata = fs::metadata(path)?;
+        let created = metadata
+            .created()
+            .or_else(|_| metadata.modified())
+            .map(|time| format!("{time:?}"))
+            .unwrap_or_else(|_| "unknown".to_string());
         Ok(KeystoreInfo {
-            address: format!("0x{}", address),
+            address: address.to_string(),
             created,
         })
     }
 
     pub fn delete(&self, name: &str) -> Result<()> {
-        let path = self.keystore_path(name);
-
-        if !path.exists() {
-            return Err(eyre::eyre!("Keystore '{}' not found", name));
-        }
-
-        fs::remove_file(path)?;
-        Ok(())
+        let path = self.keystore_path(name)?;
+        fs::remove_file(path).wrap_err_with(|| format!("keystore '{name}' was not found"))
     }
 
-    fn keystore_path(&self, name: &str) -> PathBuf {
-        self.dir.join(format!("{}.json", name))
+    fn keystore_path(&self, name: &str) -> Result<PathBuf> {
+        validate_keystore_name(name)?;
+        Ok(self.dir.join(format!("{name}.json")))
+    }
+}
+
+fn prompt_private_key() -> Result<String> {
+    print!("Private key (input hidden): ");
+    io::stdout().flush()?;
+    Ok(rpassword::read_password()?.trim().to_string())
+}
+
+fn prompt_password() -> Result<String> {
+    print!("Keystore password: ");
+    io::stdout().flush()?;
+    Ok(rpassword::read_password()?.trim().to_string())
+}
+
+fn confirm_delete(name: &str) -> Result<bool> {
+    print!("Delete keystore '{name}'? (y/N): ");
+    io::stdout().flush()?;
+    let mut input = String::new();
+    io::stdin().read_line(&mut input)?;
+    Ok(input.trim().eq_ignore_ascii_case("y") || input.trim().eq_ignore_ascii_case("yes"))
+}
+
+#[cfg(unix)]
+fn secure_permissions(path: &Path) -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn secure_permissions(_path: &Path) -> Result<()> {
+    Ok(())
+}
+
+#[cfg(unix)]
+fn replace_file(source: &Path, target: &Path) -> Result<()> {
+    fs::rename(source, target)?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn replace_file(source: &Path, target: &Path) -> Result<()> {
+    if target.exists() {
+        fs::remove_file(target)?;
+    }
+    fs::rename(source, target)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use tempfile::tempdir;
+
+    use super::*;
+
+    #[test]
+    fn creates_lists_and_reads_a_keystore() {
+        let directory = tempdir().expect("temporary directory");
+        let service = KeystoreService::at(directory.path()).expect("service");
+        let private_key = hex::encode([1_u8; 32]);
+        let address = service
+            .create("wallet_01", &private_key, "password", false)
+            .expect("create");
+
+        assert_eq!(service.list().expect("list"), vec!["wallet_01"]);
+        assert_eq!(
+            service.info("wallet_01").expect("info").address,
+            address.to_string()
+        );
+        assert!(
+            service
+                .create("wallet_01", &private_key, "password", false)
+                .is_err()
+        );
+
+        let replacement = service
+            .create("wallet_01", &hex::encode([2_u8; 32]), "password", true)
+            .expect("replace");
+        assert_ne!(replacement, address);
+        assert_eq!(
+            service.info("wallet_01").expect("replacement info").address,
+            replacement.to_string()
+        );
     }
 }
