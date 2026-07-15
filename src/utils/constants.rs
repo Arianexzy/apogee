@@ -1,3 +1,4 @@
-pub const LOOP_INTERVAL_TIME: u64 = 180; // 3 minutes
-pub const SLIPPAGE: &str = "0.05";
-pub const GAS_LIMIT: u64 = 300_000;
+use std::time::Duration;
+
+pub const STRATEGY_POLL_INTERVAL: Duration = Duration::from_secs(180);
+pub const TRANSACTION_DEADLINE: Duration = Duration::from_secs(300);
