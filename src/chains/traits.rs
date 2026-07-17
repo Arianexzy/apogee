@@ -5,6 +5,7 @@ use alloy::{
 };
 use clap::ValueEnum;
 use eyre::{Context, Result};
+use serde::Serialize;
 
 use crate::{
     chains::{
@@ -41,7 +42,8 @@ pub trait Chain: Clone + Send + Sync + 'static {
     fn write_provider(self, signer: Signer) -> impl Provider<Self::Network>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ValueEnum, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ChainName {
     Arbitrum,
     Base,
