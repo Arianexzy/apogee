@@ -64,7 +64,7 @@ pub(super) fn validate_page_meta(page: &PoolHourPageData, expected: &SubgraphMet
 /// # Errors
 ///
 /// Invalid addresses, empty symbols, or numeric fields that do not fit the
-/// target types / non-negative USD constraints.
+/// target types / are non-finite.
 pub(super) fn parse_pool_hour_row(chain: ChainName, row: &PoolHourWire) -> Result<PoolHourRecord> {
     if row.id.trim().is_empty() {
         eyre::bail!("poolHourDatas row missing id");
@@ -199,7 +199,11 @@ fn parse_u160_value(value: Option<&Value>, field: &str) -> Result<U160> {
     }
 }
 
-/// Parse a USD amount that must be finite and non-negative.
+/// Parse a USD amount that must be finite.
+///
+/// Negative values are allowed: the Uniswap V3 Subgraph occasionally emits
+/// negative `tvlUSD` / fee / volume fields for edge-case pools. Downstream
+/// aggregation treats non-positive TVL as missing ratios (`N/A`).
 fn parse_usd_value(value: Option<&Value>, field: &str) -> Result<f64> {
     let value = value.ok_or_else(|| eyre::eyre!("{field} is missing"))?;
     let number = match value {
@@ -212,8 +216,8 @@ fn parse_usd_value(value: Option<&Value>, field: &str) -> Result<f64> {
             .wrap_err_with(|| format!("{field} is not an f64: {text}"))?,
         other => eyre::bail!("{field} has unsupported type: {other}"),
     };
-    if !number.is_finite() || number < 0.0 {
-        eyre::bail!("{field} must be finite and non-negative: {number}");
+    if !number.is_finite() {
+        eyre::bail!("{field} must be finite: {number}");
     }
     Ok(number)
 }
@@ -272,12 +276,25 @@ mod tests {
     }
 
     #[test]
-    fn rejects_negative_usd() {
+    fn accepts_negative_usd_from_subgraph() {
         let mut page = fixture_page();
-        page.pool_hour_datas[0].volume_usd = json!(-1.0);
+        page.pool_hour_datas[0].tvl_usd = json!(-396.16);
         let row = &page.pool_hour_datas[0];
-        let error = parse_pool_hour_row(ChainName::Base, row).expect_err("negative");
-        assert!(format!("{error:#}").contains("non-negative"));
+        let record = parse_pool_hour_row(ChainName::Base, row).expect("negative tvl");
+        assert!(record.tvl_usd < 0.0);
+    }
+
+    #[test]
+    fn rejects_non_finite_usd() {
+        let mut page = fixture_page();
+        page.pool_hour_datas[0].volume_usd = json!("NaN");
+        let row = &page.pool_hour_datas[0];
+        let error = parse_pool_hour_row(ChainName::Base, row).expect_err("nan");
+        let message = format!("{error:#}");
+        assert!(
+            message.contains("finite") || message.contains("NaN"),
+            "unexpected error: {message}"
+        );
     }
 
     #[test]
