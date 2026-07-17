@@ -7,7 +7,7 @@ use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::{Deserialize, de::DeserializeOwned};
 use sha2::Sha256;
 
-use crate::config::external_apis::OkxConfig;
+use crate::config::okx::OkxConfig;
 
 #[derive(Debug, Deserialize)]
 struct ApiResponse<T> {

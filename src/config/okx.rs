@@ -3,8 +3,10 @@ use std::env;
 use eyre::{Context, Result};
 use reqwest::Url;
 
-const DEFAULT_OKX_BASE_URL: &str = "https://web3.okx.com/api/v6/";
-const OKX_CREDENTIALS: [&str; 4] = [
+use crate::config::{constants::DEFAULT_OKX_BASE_URL, required_env};
+
+/// Environment variables that indicate OKX credentials may be present.
+const OKX_CREDENTIAL_ENVS: [&str; 4] = [
     "OKX_API_KEY",
     "OKX_SECRET_KEY",
     "OKX_API_PASSPHRASE",
@@ -44,19 +46,11 @@ impl OkxConfig {
     }
 
     pub fn from_env_if_configured() -> Result<Option<Self>> {
-        let configured = OKX_CREDENTIALS.iter().any(|name| {
+        let configured = OKX_CREDENTIAL_ENVS.iter().any(|name| {
             env::var(name)
                 .map(|value| !value.trim().is_empty())
                 .unwrap_or(false)
         });
         configured.then(Self::from_env).transpose()
     }
-}
-
-fn required_env(name: &str) -> Result<String> {
-    let value = env::var(name).wrap_err_with(|| format!("{name} is not set"))?;
-    if value.trim().is_empty() {
-        eyre::bail!("{name} is empty");
-    }
-    Ok(value)
 }

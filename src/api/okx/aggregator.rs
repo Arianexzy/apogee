@@ -12,7 +12,7 @@ use crate::{
         Chain,
         receipt::{DecodableReceipt, TransactionOutcome, wait_for_receipt},
     },
-    config::{app::SlippageBps, external_apis::OkxConfig},
+    config::{app::SlippageBps, okx::OkxConfig},
     contracts::IERC20,
 };
 

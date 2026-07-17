@@ -2,14 +2,13 @@ use std::env;
 
 use eyre::Result;
 
-use crate::{chains::ChainName, screening::DexProtocol};
-
-/// Default Base Uniswap V3 Subgraph ID on The Graph Network.
-pub const DEFAULT_BASE_UNISWAP_V3_SUBGRAPH_ID: &str =
-    "43Hwfi3dJSoGpyas9VwNoDAv55yjgGrPpNSmbQZArzMG";
-
-const BASE_MAX_INDEX_LAG_BLOCKS: u64 = 300;
-const BASE_SUBGRAPH_ID_ENV: &str = "BASE_UNISWAP_V3_SUBGRAPH_ID";
+use crate::{
+    api::the_graph::constants::{
+        BASE_MAX_INDEX_LAG_BLOCKS, BASE_SUBGRAPH_ID_ENV, DEFAULT_BASE_UNISWAP_V3_SUBGRAPH_ID,
+    },
+    chains::ChainName,
+    screening::DexProtocol,
+};
 
 /// Compiled descriptor for a chain's Uniswap V3 Subgraph source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,7 +65,7 @@ mod tests {
         assert_eq!(descriptor.chain, ChainName::Base);
         assert_eq!(descriptor.protocol, DexProtocol::UniswapV3);
         assert_eq!(descriptor.subgraph_id, DEFAULT_BASE_UNISWAP_V3_SUBGRAPH_ID);
-        assert_eq!(descriptor.max_index_lag_blocks, 300);
+        assert_eq!(descriptor.max_index_lag_blocks, BASE_MAX_INDEX_LAG_BLOCKS);
     }
 
     #[test]

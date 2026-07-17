@@ -14,7 +14,7 @@ use crate::{
     },
     config::{
         app::{SlippageBps, WalletConfig},
-        external_apis::OkxConfig,
+        okx::OkxConfig,
     },
     dex::uniswap_v3::{
         position_manager::PositionManager,
