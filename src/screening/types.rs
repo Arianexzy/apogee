@@ -4,13 +4,13 @@ use serde::Serialize;
 
 use crate::chains::ChainName;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DexProtocol {
     UniswapV3,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 pub struct PoolKey {
     pub chain: ChainName,
     pub protocol: DexProtocol,
@@ -24,15 +24,25 @@ pub struct TokenMetadata {
     pub decimals: u8,
 }
 
+/// Window-level market metrics for one pool (analytical only).
 #[derive(Debug, Clone, Serialize)]
 pub struct PoolWindowMetrics {
+    /// Inclusive start of the indexed hourly lookback window (UTC).
     pub window_start: DateTime<Utc>,
+    /// Start of the current partial hour at the Subgraph tip (UTC).
     pub window_end: DateTime<Utc>,
+    /// Latest TVL in the window (from the newest hourly row).
     pub tvl_usd: f64,
+    /// Sum of hourly volume over the window.
     pub volume_usd: f64,
+    /// Sum of hourly fees over the window.
     pub fees_usd: f64,
+    /// Sum of hourly transaction counts over the window.
     pub transaction_count: u64,
+    /// `volume_usd / tvl_usd`, or `None` when TVL is not positive.
     pub volume_tvl_ratio: Option<f64>,
+    /// Crude fee/TVL annualization for ranking — **not** expected LP return
+    /// (excludes IL, LVR, range, gas, slippage, taxes). `None` when TVL ≤ 0.
     pub gross_fee_apr_percent: Option<f64>,
 }
 

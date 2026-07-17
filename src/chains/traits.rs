@@ -42,7 +42,7 @@ pub trait Chain: Clone + Send + Sync + 'static {
     fn write_provider(self, signer: Signer) -> impl Provider<Self::Network>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ValueEnum, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, ValueEnum, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ChainName {
     Arbitrum,
