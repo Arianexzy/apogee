@@ -8,6 +8,7 @@ use crate::{
     cli::commands::{
         chain::{DoctorArgs, PoolCommands, PositionCommands, StrategyCommands, SwapCommands},
         keystore::KeystoreCommands,
+        research::ResearchCommands,
         risk::RiskArgs,
     },
     config,
@@ -26,11 +27,11 @@ pub struct Cli {
     config: Option<PathBuf>,
 
     #[command(subcommand)]
-    command: Commands,
+    pub(crate) command: Commands,
 }
 
 #[derive(Debug, Subcommand)]
-enum Commands {
+pub(crate) enum Commands {
     /// Manage encrypted wallet keystores.
     #[command(subcommand)]
     Keystore(KeystoreCommands),
@@ -50,6 +51,9 @@ enum Commands {
     Risk(RiskArgs),
     /// Verify configured RPC endpoints.
     Doctor(DoctorArgs),
+    /// Discover and rank Uniswap V3 pools from indexed market data.
+    #[command(subcommand)]
+    Research(ResearchCommands),
 }
 
 pub async fn run() -> Result<()> {
@@ -65,6 +69,7 @@ pub async fn run() -> Result<()> {
         Commands::Strategy(command) => command.handle().await,
         Commands::Risk(arguments) => arguments.handle(),
         Commands::Doctor(arguments) => arguments.handle().await,
+        Commands::Research(command) => command.handle().await,
     }
 }
 
@@ -78,6 +83,7 @@ fn init_logging(verbosity: u8) -> Result<()> {
         EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level));
     tracing_subscriber::fmt()
         .with_env_filter(filter)
+        .with_writer(std::io::stderr)
         .with_target(verbosity > 0)
         .without_time()
         .try_init()
@@ -120,6 +126,30 @@ mod tests {
                 "base",
                 "--pool-address",
                 "0x0000000000000000000000000000000000000001",
+            ])
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn research_pools_command_parses() {
+        assert!(Cli::try_parse_from(["apogee", "research", "pools", "--chain", "base"]).is_ok());
+    }
+
+    #[test]
+    fn existing_commands_still_parse_alongside_research() {
+        assert!(
+            Cli::try_parse_from([
+                "apogee",
+                "risk",
+                "--initial-size",
+                "100",
+                "--entry-price",
+                "0.05",
+                "--stop-price",
+                "0.03",
+                "--upper-price",
+                "0.07",
             ])
             .is_ok()
         );
