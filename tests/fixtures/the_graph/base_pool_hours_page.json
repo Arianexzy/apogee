@@ -1,0 +1,88 @@
+{
+  "_meta": {
+    "block": {
+      "number": 20000000
+    },
+    "deployment": "QmTestDeploymentBaseV3"
+  },
+  "poolHourDatas": [
+    {
+      "id": "0xpool_aaa-1000",
+      "periodStartUnix": 1700000000,
+      "liquidity": "12345678901234567890",
+      "sqrtPrice": "79228162514264337593543950336",
+      "tick": "-276324",
+      "tvlUSD": "1500000.5",
+      "volumeUSD": "25000.25",
+      "feesUSD": "75.01",
+      "txCount": "42",
+      "pool": {
+        "id": "0x0000000000000000000000000000000000000aaa",
+        "createdAtTimestamp": "1690000000",
+        "feeTier": "3000",
+        "token0": {
+          "id": "0x0000000000000000000000000000000000000001",
+          "symbol": "USDC",
+          "decimals": "6"
+        },
+        "token1": {
+          "id": "0x0000000000000000000000000000000000000002",
+          "symbol": "WETH",
+          "decimals": "18"
+        }
+      }
+    },
+    {
+      "id": "0xpool_bbb-1000",
+      "periodStartUnix": 1700000000,
+      "liquidity": "999",
+      "sqrtPrice": "1000000000000000000",
+      "tick": 12,
+      "tvlUSD": 100.0,
+      "volumeUSD": 10.0,
+      "feesUSD": 0.03,
+      "txCount": 3,
+      "pool": {
+        "id": "0x0000000000000000000000000000000000000bbb",
+        "createdAtTimestamp": 1680000000,
+        "feeTier": 500,
+        "token0": {
+          "id": "0x0000000000000000000000000000000000000003",
+          "symbol": "VOL",
+          "decimals": 18
+        },
+        "token1": {
+          "id": "0x0000000000000000000000000000000000000004",
+          "symbol": "WBTC",
+          "decimals": 8
+        }
+      }
+    },
+    {
+      "id": "0xpool_aaa-1001",
+      "periodStartUnix": 1700003600,
+      "liquidity": "12345678901234567891",
+      "sqrtPrice": "79228162514264337593543950337",
+      "tick": "-276300",
+      "tvlUSD": "1510000",
+      "volumeUSD": "1000",
+      "feesUSD": "3",
+      "txCount": "5",
+      "pool": {
+        "id": "0x0000000000000000000000000000000000000aaa",
+        "createdAtTimestamp": "1690000000",
+        "feeTier": "3000",
+        "token0": {
+          "id": "0x0000000000000000000000000000000000000001",
+          "symbol": "USDC",
+          "decimals": "6"
+        },
+        "token1": {
+          "id": "0x0000000000000000000000000000000000000002",
+          "symbol": "WETH",
+          "decimals": "18"
+        }
+      }
+    }
+  ]
+}

@@ -1,3 +1,9 @@
+//! Authenticated GraphQL client for The Graph gateway.
+//!
+//! Handles Bearer auth, timeouts, retries, response envelopes, and `_meta`
+//! structural validation. Protocol-specific entity queries live in sibling
+//! modules (e.g. Uniswap V3 hourly data).
+
 use eyre::{Context, Result};
 use reqwest::{
     StatusCode,
@@ -14,16 +20,26 @@ use crate::{
     config::the_graph::TheGraphConfig,
 };
 
-/// Validated `_meta` snapshot from a Subgraph.
+/// Validated Subgraph indexing metadata from `_meta`.
+///
+/// Produced only after structural checks succeed (deployment present, indexing
+/// errors false, block number/timestamp parseable). RPC lag comparison is left
+/// to the discovery service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubgraphMeta {
+    /// Latest block number the Subgraph has indexed.
     pub block_number: u64,
+    /// Hash of that indexed block (when provided by the Subgraph).
     pub block_hash: String,
+    /// Indexed block timestamp as Unix seconds.
     pub block_timestamp_unix: i64,
+    /// Subgraph deployment id; must remain stable across paginated pages.
     pub deployment: String,
+    /// Always `false` on successful parse (true is rejected earlier).
     pub has_indexing_errors: bool,
 }
 
+/// HTTP client for GraphQL POSTs against a single gateway configuration.
 #[derive(Clone)]
 pub struct TheGraphClient {
     config: TheGraphConfig,
@@ -31,6 +47,11 @@ pub struct TheGraphClient {
 }
 
 impl TheGraphClient {
+    /// Build a client with connect/request timeouts from shared constants.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the underlying `reqwest` client cannot be constructed.
     pub fn new(config: TheGraphConfig) -> Result<Self> {
         let http = reqwest::Client::builder()
             .connect_timeout(CONNECT_TIMEOUT)
@@ -40,7 +61,16 @@ impl TheGraphClient {
         Ok(Self { config, http })
     }
 
-    /// POST a GraphQL operation and return the decoded `data` payload.
+    /// Execute a GraphQL operation and return the decoded `data` payload.
+    ///
+    /// The request is sent to `gateway_url` + `subgraph_id` with
+    /// `Authorization: Bearer <api_key>`. Retries transport failures, HTTP 429,
+    /// and HTTP 5xx up to [`MAX_ATTEMPTS`].
+    ///
+    /// # Errors
+    ///
+    /// Invalid subgraph id, HTTP failure, malformed JSON, GraphQL errors,
+    /// missing `data`, or null `data`. API keys are redacted from error text.
     pub async fn graphql<T, V>(
         &self,
         subgraph_id: &str,
@@ -85,7 +115,14 @@ impl TheGraphClient {
         decode_graphql_data(&response_body, operation_name, &self.config.api_key)
     }
 
-    /// Fetch and structurally validate Subgraph `_meta`.
+    /// Query `_meta` and return a structurally validated [`SubgraphMeta`].
+    ///
+    /// Rejects indexing errors, missing deployment, and unparseable block
+    /// fields. Does not compare lag against an RPC head.
+    ///
+    /// # Errors
+    ///
+    /// Propagates transport/GraphQL failures and meta validation errors.
     pub async fn subgraph_meta(&self, subgraph_id: &str) -> Result<SubgraphMeta> {
         let data: MetaData = self
             .graphql(subgraph_id, "SubgraphMeta", SUBGRAPH_META_QUERY, &())
@@ -93,6 +130,7 @@ impl TheGraphClient {
         parse_meta(data)
     }
 
+    /// POST with retry; rebuilds the request builder on every attempt.
     async fn send_post(
         &self,
         url: &reqwest::Url,
@@ -203,7 +241,10 @@ fn auth_headers(api_key: &str) -> Result<HeaderMap> {
     Ok(headers)
 }
 
-/// Accept only a single relative path segment so `Url::join` cannot replace the gateway host.
+/// Restrict subgraph ids to one safe path segment.
+///
+/// Prevents absolute URLs or `../` segments from hijacking `Url::join` and
+/// sending the Bearer token to an unintended host.
 fn validate_subgraph_id(subgraph_id: &str) -> Result<&str> {
     let subgraph_id = subgraph_id.trim();
     if subgraph_id.is_empty() {
@@ -223,6 +264,7 @@ fn validate_subgraph_id(subgraph_id: &str) -> Result<&str> {
     Ok(subgraph_id)
 }
 
+/// Decode a GraphQL JSON body, rejecting errors and null/missing `data`.
 fn decode_graphql_data<T: DeserializeOwned>(
     body: &str,
     operation_name: &str,
@@ -253,11 +295,12 @@ fn decode_graphql_data<T: DeserializeOwned>(
     })
 }
 
-/// Truncate and strip known secrets from untrusted server text before it enters errors.
+/// Redact secrets and truncate untrusted text before placing it in errors.
 fn sanitize_for_error(value: &str, api_key: &str) -> String {
     truncate(&sanitize_secret(value, api_key), ERROR_BODY_CHARS)
 }
 
+/// Remove the API key (and `Bearer <key>`) from server-controlled strings.
 fn sanitize_secret(value: &str, api_key: &str) -> String {
     if api_key.is_empty() {
         return value.to_string();
@@ -268,6 +311,7 @@ fn sanitize_secret(value: &str, api_key: &str) -> String {
         .replace(api_key, "[redacted]")
 }
 
+/// Validate `_meta` wire data into a typed [`SubgraphMeta`].
 fn parse_meta(data: MetaData) -> Result<SubgraphMeta> {
     let meta = data
         .meta

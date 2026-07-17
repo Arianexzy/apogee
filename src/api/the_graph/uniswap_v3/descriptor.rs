@@ -1,3 +1,8 @@
+//! Chain → Uniswap V3 Subgraph source configuration.
+//!
+//! Subgraph IDs live here (not on [`crate::chains::ChainMetadata`]) so external
+//! index sources can change independently of immutable chain addresses.
+
 use std::env;
 
 use eyre::Result;
@@ -10,19 +15,31 @@ use crate::{
     screening::DexProtocol,
 };
 
-/// Compiled descriptor for a chain's Uniswap V3 Subgraph source.
+/// Resolved Uniswap V3 Subgraph endpoint for a single chain.
+///
+/// Contains everything needed to query that chain's canonical V3 Subgraph and
+/// enforce index lag against an RPC head (lag check is applied by the discovery
+/// service, not this module).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SubgraphDescriptor {
+    /// Chain this Subgraph indexes.
     pub chain: ChainName,
+    /// Always [`DexProtocol::UniswapV3`] for this adapter.
     pub protocol: DexProtocol,
+    /// The Graph Network subgraph id (path segment under the gateway URL).
     pub subgraph_id: String,
+    /// Maximum allowed RPC head − indexed block distance, in chain blocks.
     pub max_index_lag_blocks: u64,
 }
 
-/// Resolve the Uniswap V3 Subgraph descriptor for `chain`.
+/// Load the Uniswap V3 Subgraph descriptor for `chain` from the registry.
 ///
-/// Reads optional `BASE_UNISWAP_V3_SUBGRAPH_ID` for Base. Other chains are not
-/// configured until their descriptors are verified and added.
+/// For Base, an optional non-empty `BASE_UNISWAP_V3_SUBGRAPH_ID` overrides the
+/// compiled default. Chains without a verified descriptor return an error.
+///
+/// # Errors
+///
+/// Returns an error when no screener source is configured for `chain`.
 pub fn uniswap_v3_descriptor(chain: ChainName) -> Result<SubgraphDescriptor> {
     let base_override = env::var(BASE_SUBGRAPH_ID_ENV)
         .ok()
@@ -31,7 +48,17 @@ pub fn uniswap_v3_descriptor(chain: ChainName) -> Result<SubgraphDescriptor> {
     uniswap_v3_descriptor_with_override(chain, base_override.as_deref())
 }
 
-/// Pure descriptor resolution used by tests and by [`uniswap_v3_descriptor`].
+/// Resolve a descriptor using an explicit Base Subgraph id override.
+///
+/// Prefer [`uniswap_v3_descriptor`] at runtime. This pure entry point is used by
+/// unit tests and by the env-backed loader.
+///
+/// `base_subgraph_id_override` is applied only for [`ChainName::Base`]. Blank or
+/// whitespace-only values fall back to the compiled default.
+///
+/// # Errors
+///
+/// Returns an error when no screener source is configured for `chain`.
 pub fn uniswap_v3_descriptor_with_override(
     chain: ChainName,
     base_subgraph_id_override: Option<&str>,

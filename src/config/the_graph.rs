@@ -1,3 +1,5 @@
+//! Environment-backed configuration for The Graph gateway access.
+
 use std::{env, fmt};
 
 use eyre::{Context, Result};
@@ -5,9 +7,6 @@ use reqwest::Url;
 
 use crate::config::{constants::DEFAULT_THE_GRAPH_GATEWAY_URL, required_env};
 
-/// Settings for authenticated The Graph gateway queries.
-///
-/// Loaded only by research / discovery paths — not by help, risk, or keystore.
 #[derive(Clone)]
 pub struct TheGraphConfig {
     pub gateway_url: Url,
