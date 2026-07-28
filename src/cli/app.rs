@@ -8,8 +8,8 @@ use crate::{
     cli::commands::{
         chain::{DoctorArgs, PoolCommands, PositionCommands, StrategyCommands, SwapCommands},
         keystore::KeystoreCommands,
-        research::ResearchCommands,
         risk::RiskArgs,
+        screener::ScreenerArgs,
     },
     config,
 };
@@ -51,9 +51,8 @@ pub(crate) enum Commands {
     Risk(RiskArgs),
     /// Verify configured RPC endpoints.
     Doctor(DoctorArgs),
-    /// Discover and rank Uniswap V3 pools from indexed market data.
-    #[command(subcommand)]
-    Research(ResearchCommands),
+    /// Discover and rank Uniswap V3 pools from indexed market data (formerly `research`).
+    Screener(ScreenerArgs),
 }
 
 pub async fn run() -> Result<()> {
@@ -69,7 +68,7 @@ pub async fn run() -> Result<()> {
         Commands::Strategy(command) => command.handle().await,
         Commands::Risk(arguments) => arguments.handle(),
         Commands::Doctor(arguments) => arguments.handle().await,
-        Commands::Research(command) => command.handle().await,
+        Commands::Screener(arguments) => arguments.handle().await,
     }
 }
 
@@ -132,12 +131,13 @@ mod tests {
     }
 
     #[test]
-    fn research_pools_command_parses() {
-        assert!(Cli::try_parse_from(["apogee", "research", "pools", "--chain", "base"]).is_ok());
+    fn screener_command_parses() {
+        assert!(Cli::try_parse_from(["apogee", "screener", "--chain", "base"]).is_ok());
+        assert!(Cli::try_parse_from(["apogee", "screener"]).is_ok());
     }
 
     #[test]
-    fn existing_commands_still_parse_alongside_research() {
+    fn existing_commands_still_parse_alongside_screener() {
         assert!(
             Cli::try_parse_from([
                 "apogee",

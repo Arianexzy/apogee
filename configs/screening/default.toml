@@ -6,7 +6,7 @@
 # Volume/tx floors are absolute totals for lookback_hours below — retune if you
 # change the lookback.
 #
-# Override path: apogee research pools --policy /path/to/policy.toml
+# Override path: apogee screener --policy /path/to/policy.toml
 #
 # ---------------------------------------------------------------------------
 # Research-capable chains (exact lowercase spellings for run.chains / --chain):

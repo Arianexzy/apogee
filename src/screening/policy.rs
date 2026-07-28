@@ -201,7 +201,7 @@ fn ensure_research_chain(chain: ChainName) -> Result<()> {
     match chain {
         ChainName::Arbitrum | ChainName::Base | ChainName::Bnb | ChainName::Ethereum => Ok(()),
         ChainName::Polygon => eyre::bail!(
-            "chain \"{chain}\" is not available for research pools (no Uniswap V3 Subgraph \
+            "chain \"{chain}\" is not available for the screener (no Uniswap V3 Subgraph \
              configured); use one of: {}",
             RESEARCH_CHAIN_SPELLINGS.join(", ")
         ),
@@ -416,7 +416,7 @@ limit = 50
         .expect_err("polygon");
         let msg = format!("{err:#}");
         assert!(msg.contains("polygon"));
-        assert!(msg.contains("not available for research") || msg.contains("research"));
+        assert!(msg.contains("not available for the screener") || msg.contains("screener"));
         assert!(msg.contains("base"));
     }
 

@@ -1,8 +1,8 @@
-//! CLI for Uniswap V3 pool discovery research commands.
+//! CLI for Uniswap V3 pool screening (`apogee screener`).
 
 use std::path::PathBuf;
 
-use clap::{Args, Subcommand};
+use clap::Args;
 use eyre::{Context, Result};
 
 use crate::{
@@ -18,27 +18,22 @@ use crate::{
 
 const SYMBOL_MAX_CHARS: usize = 24;
 
-#[derive(Debug, Subcommand)]
-pub enum ResearchCommands {
-    /// Rank Uniswap V3 pools by gross fee APR over an indexed hourly window.
-    ///
-    /// Gross fee APR is fee/TVL annualized for screening only; it is not expected
-    /// LP return (excludes IL, LVR, range, gas, slippage, and taxes). Uses an
-    /// indexed hourly Subgraph window, not a second-precise rolling interval.
-    ///
-    /// Session defaults (chains, lookback, limit, filters) load from a TOML
-    /// policy file (`--policy`). CLI flags override only when you pass them.
-    ///
-    /// Requires each chain's HTTP RPC URL and THE_GRAPH_API_KEY. Does not load a
-    /// wallet or OKX credentials.
-    Pools(ResearchPoolsArgs),
-}
-
+/// Rank Uniswap V3 pools by gross fee APR over an indexed hourly window.
+///
+/// Gross fee APR is fee/TVL annualized for screening only; it is not expected
+/// LP return (excludes IL, LVR, range, gas, slippage, and taxes). Uses an
+/// indexed hourly Subgraph window, not a second-precise rolling interval.
+///
+/// Session defaults (chains, lookback, limit, filters) load from a TOML
+/// policy file (`--policy`). CLI flags override only when you pass them.
+///
+/// Requires each chain's HTTP RPC URL and THE_GRAPH_API_KEY. Does not load a
+/// wallet or OKX credentials.
 #[derive(Debug, Args)]
-pub struct ResearchPoolsArgs {
+pub struct ScreenerArgs {
     /// Override policy chains. Repeat the flag for multi-chain (merged ranking).
     /// When omitted, uses `run.chains` from the policy file.
-    /// Research spellings: arbitrum, base, bnb, ethereum (not polygon).
+    /// Spellings: arbitrum, base, bnb, ethereum (not polygon).
     #[arg(long, value_enum, num_args = 1..)]
     chain: Option<Vec<ChainName>>,
 
@@ -59,15 +54,7 @@ pub struct ResearchPoolsArgs {
     json: bool,
 }
 
-impl ResearchCommands {
-    pub async fn handle(self) -> Result<()> {
-        match self {
-            Self::Pools(args) => args.handle().await,
-        }
-    }
-}
-
-impl ResearchPoolsArgs {
+impl ScreenerArgs {
     pub async fn handle(self) -> Result<()> {
         let policy = ScreeningPolicy::from_path(&self.policy).wrap_err("screening policy")?;
         let run = resolve_effective_run(&policy, self.chain, self.lookback_hours, self.limit)
@@ -76,7 +63,7 @@ impl ResearchPoolsArgs {
         for chain in &run.chains {
             uniswap_v3_descriptor(*chain).wrap_err_with(|| {
                 format!(
-                    "screener source not configured for {chain}; research-capable chains: {}",
+                    "screener source not configured for {chain}; screener-capable chains: {}",
                     crate::screening::RESEARCH_CHAIN_SPELLINGS.join(", ")
                 )
             })?;
@@ -126,8 +113,6 @@ impl ResearchPoolsArgs {
             eyre::bail!("pool discovery failed for all selected chains: {summary}");
         }
 
-        // Re-sort and apply global limit (single-chain path already limited once;
-        // re-applying the same limit is a no-op). Attach any multi-chain errors.
         let report = merge_and_rank_snapshots_with_errors(sources, pools, limit, errors)?;
 
         if self.json {
@@ -348,26 +333,25 @@ mod tests {
     }
 
     #[test]
-    fn research_pools_parses_without_run_overrides() {
-        let cli = Cli::try_parse_from(["apogee", "research", "pools"]).expect("parse");
+    fn screener_parses_without_run_overrides() {
+        let cli = Cli::try_parse_from(["apogee", "screener"]).expect("parse");
         match cli.command {
-            Commands::Research(ResearchCommands::Pools(args)) => {
+            Commands::Screener(args) => {
                 assert!(args.chain.is_none());
                 assert!(args.lookback_hours.is_none());
                 assert!(args.limit.is_none());
                 assert_eq!(args.policy, PathBuf::from(DEFAULT_POLICY_PATH));
                 assert!(!args.json);
             }
-            _ => panic!("expected research pools"),
+            _ => panic!("expected screener"),
         }
     }
 
     #[test]
-    fn research_pools_accepts_multi_chain_and_overrides() {
+    fn screener_accepts_multi_chain_and_overrides() {
         let cli = Cli::try_parse_from([
             "apogee",
-            "research",
-            "pools",
+            "screener",
             "--chain",
             "base",
             "--chain",
@@ -382,7 +366,7 @@ mod tests {
         ])
         .expect("parse");
         match cli.command {
-            Commands::Research(ResearchCommands::Pools(args)) => {
+            Commands::Screener(args) => {
                 assert_eq!(
                     args.chain.as_deref(),
                     Some([ChainName::Base, ChainName::Ethereum].as_slice())
@@ -391,20 +375,22 @@ mod tests {
                 assert_eq!(args.limit, Some(10));
                 assert!(args.json);
             }
-            _ => panic!("expected research pools"),
+            _ => panic!("expected screener"),
         }
     }
 
     #[test]
-    fn research_pools_rejects_out_of_range_args() {
-        assert!(
-            Cli::try_parse_from(["apogee", "research", "pools", "--lookback-hours", "0",]).is_err()
-        );
-        assert!(
-            Cli::try_parse_from(["apogee", "research", "pools", "--lookback-hours", "169",])
-                .is_err()
-        );
-        assert!(Cli::try_parse_from(["apogee", "research", "pools", "--limit", "0"]).is_err());
-        assert!(Cli::try_parse_from(["apogee", "research", "pools", "--limit", "501"]).is_err());
+    fn screener_rejects_out_of_range_args() {
+        assert!(Cli::try_parse_from(["apogee", "screener", "--lookback-hours", "0"]).is_err());
+        assert!(Cli::try_parse_from(["apogee", "screener", "--lookback-hours", "169"]).is_err());
+        assert!(Cli::try_parse_from(["apogee", "screener", "--limit", "0"]).is_err());
+        assert!(Cli::try_parse_from(["apogee", "screener", "--limit", "501"]).is_err());
+    }
+
+    #[test]
+    fn research_and_nested_pools_no_longer_parse() {
+        assert!(Cli::try_parse_from(["apogee", "research"]).is_err());
+        assert!(Cli::try_parse_from(["apogee", "research", "pools"]).is_err());
+        assert!(Cli::try_parse_from(["apogee", "screener", "pools"]).is_err());
     }
 }

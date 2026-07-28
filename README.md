@@ -29,7 +29,7 @@ make reinstall
 
 ## Configuration
 
-Apogee reads `./.env` by default. Pass `--config path/to/file.env` to load another file. Configuration is lazy: `risk`, `--help`, keystore commands, and pool inspection do not load signing, OKX, or The Graph credentials unless needed. `research pools` loads The Graph settings only when that command runs.
+Apogee reads `./.env` by default. Pass `--config path/to/file.env` to load another file. Configuration is lazy: `risk`, `--help`, keystore commands, and pool inspection do not load signing, OKX, or The Graph credentials unless needed. `screener` loads The Graph settings only when that command runs.
 
 Required RPC variables (per chain you use):
 
@@ -52,7 +52,7 @@ APOGEE_SLIPPAGE_PERCENT=0.5     # 0.5%, valid range 0.01-5.00
 
 Swaps and liquidation workflows additionally require `OKX_API_KEY`, `OKX_SECRET_KEY`, `OKX_API_PASSPHRASE`, and `OKX_PROJECT_ID`. `OKX_BASE_URL` defaults to `https://web3.okx.com/api/v6/`.
 
-Pool discovery (`research pools`) additionally requires:
+Pool discovery (`screener`) additionally requires:
 
 ```text
 THE_GRAPH_API_KEY=
@@ -90,27 +90,27 @@ apogee risk \
   --upper-price 0.07
 
 # Rank Uniswap V3 pools (read-only; needs RPC per chain + The Graph API key)
-apogee research pools
-apogee research pools --chain ethereum --chain arbitrum --limit 20
-apogee research pools --policy configs/screening/default.toml --json
+apogee screener
+apogee screener --chain ethereum --chain arbitrum --limit 20
+apogee screener --policy configs/screening/default.toml --json
 ```
 
-### Pool discovery (research)
+### Pool discovery (screener)
 
-`research pools` is a **read-only** market screen over Uniswap V3 hourly Subgraph data. It does not open positions, recommend trades, or load a wallet.
+`apogee screener` is a **read-only** market screen over Uniswap V3 hourly Subgraph data (formerly `apogee research pools`). It does not open positions, recommend trades, or load a wallet.
 
 **One policy file owns session defaults.** Edit `configs/screening/default.toml` for chains, lookback, limit, and junk filters. CLI flags override only when you pass them.
 
 ```bash
-apogee research pools                                          # all defaults from policy file
-apogee research pools --policy configs/screening/default.toml  # same, explicit path
-apogee research pools --chain ethereum --chain arbitrum        # override chains only
-apogee research pools --limit 20 --lookback-hours 12 --json    # override run knobs
+apogee screener                                          # all defaults from policy file
+apogee screener --policy configs/screening/default.toml  # same, explicit path
+apogee screener --chain ethereum --chain arbitrum        # override chains only
+apogee screener --limit 20 --lookback-hours 12 --json    # override run knobs
 ```
 
 Default policy path: `configs/screening/default.toml` (relative to cwd; use an absolute `--policy` path if the binary is not run from the repo). That file’s header lists every research-capable chain and the **exact lowercase spelling** to use. Shipped defaults include `lookback_hours = 24`, `limit = 50`, plus filter thresholds. Valid ranges: lookback `1–168`, limit `1–500`. Duplicate chains are rejected. Any `--chain` **replaces** the policy chain list for that run (does not append).
 
-**Research-capable chains** (exact spellings for `run.chains` and `--chain`):
+**Screener-capable chains** (exact spellings for `run.chains` and `--chain`):
 
 | Spelling     | Network        |
 |--------------|----------------|
