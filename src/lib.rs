@@ -4,5 +4,6 @@ pub mod cli;
 pub mod config;
 pub mod contracts;
 pub mod dex;
+pub mod learn;
 pub mod screening;
 pub mod utils;

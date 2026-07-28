@@ -25,6 +25,7 @@ use crate::{
         },
         types::{FeeEstimate, OpenPositionParams, PoolSnapshot},
     },
+    learn::take_strict_failure,
 };
 
 #[derive(Debug, Clone, Copy, Args)]
@@ -308,6 +309,7 @@ where
                 "Opened position {} in transaction {} (liquidity {})",
                 result.token_id, result.transaction.tx_hash, result.liquidity
             );
+            fail_if_strict_learn("open")?;
         }
         PositionCommands::Close { token_id, .. } => {
             let result = manager.close_position(token_id).await?;
@@ -315,6 +317,7 @@ where
                 "Closed and burned position {} in transaction {}",
                 result.token_id, result.burned.tx_hash
             );
+            fail_if_strict_learn("close")?;
         }
         PositionCommands::Collect { token_id, .. } => {
             let result = manager.collect_fees(token_id).await?;
@@ -333,6 +336,16 @@ where
         PositionCommands::Fees { token_id, .. } => {
             print_fee_estimate(manager.estimate_fees(token_id).await?)
         }
+    }
+    Ok(())
+}
+
+/// After capital success is printed, surface Learn STRICT failures as a nonzero exit.
+fn fail_if_strict_learn(op: &str) -> Result<()> {
+    if let Some(message) = take_strict_failure() {
+        eyre::bail!(
+            "learn record failed after successful position {op} (APOGEE_LEARN_STRICT=1): {message}"
+        );
     }
     Ok(())
 }

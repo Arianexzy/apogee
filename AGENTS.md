@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-`src/main.rs` is the `apogee` binary entry point. CLI definitions and handlers live in `src/cli/`; chain-specific providers and addresses belong in `src/chains/`; Alloy contract bindings are in `src/contracts/`. Keep Uniswap V3 position logic and strategies under `src/dex/uniswap_v3/`, OKX integrations under `src/api/okx/`, application settings under `src/config/`, and reusable calculations in `src/utils/`. `archive/` contains older, inactive implementations; do not extend it unless intentionally restoring archived code. Root-level `Dockerfile`, `fly.toml`, and `makefile` support deployment.
+`src/main.rs` is the `apogee` binary entry point. CLI definitions and handlers live in `src/cli/`; chain-specific providers and addresses belong in `src/chains/`; Alloy contract bindings are in `src/contracts/`. Keep Uniswap V3 position logic and strategies under `src/dex/uniswap_v3/`, OKX integrations under `src/api/okx/`, application settings under `src/config/`, trade-outcome recording (the Learn stage of the Select → Operate → Learn loop) under `src/learn/`, and reusable calculations in `src/utils/`. `archive/` contains older, inactive implementations; do not extend it unless intentionally restoring archived code. Root-level `Dockerfile`, `fly.toml`, and `makefile` support deployment.
 
 ## Build, Test, and Development Commands
 

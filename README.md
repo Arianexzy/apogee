@@ -12,6 +12,7 @@ Apogee is a Rust CLI for inspecting Uniswap V3 pools, managing concentrated-liqu
 - Estimate uncollected fees and pre-trade downside risk.
 - Route exact or whole-balance swaps through OKX.
 - Run static-active, static-inactive, and dynamic strategies.
+- Record position open/close outcomes to a local trade ledger (`apogee learn list`).
 - Create and manage encrypted Alloy keystores.
 
 ## Install
@@ -108,7 +109,7 @@ apogee screener --chain ethereum --chain arbitrum        # override chains only
 apogee screener --limit 20 --lookback-hours 12 --json    # override run knobs
 ```
 
-Default policy path: `configs/screening/default.toml` (relative to cwd; use an absolute `--policy` path if the binary is not run from the repo). That file’s header lists every screener-capable chain and the **exact lowercase spelling** to use. Shipped defaults include `lookback_hours = 24`, `limit = 50`, plus filter thresholds. Valid ranges: lookback `1–168`, limit `1–500`. Duplicate chains are rejected. Any `--chain` **replaces** the policy chain list for that run (does not append).
+Default policy path: `configs/screening/default.toml` (relative to cwd; use an absolute `--policy` path if the binary is not run from the repo). That file’s header lists every screener-capable chain and the **exact lowercase spelling** to use. Shipped defaults include `lookback_hours = 24`, `limit = 500`, plus filter thresholds. Valid ranges: lookback `1–168`, limit `1–500`. Duplicate chains are rejected. Any `--chain` **replaces** the policy chain list for that run (does not append).
 
 **Screener-capable chains** (exact spellings for `run.chains` and `--chain`):
 
@@ -130,7 +131,7 @@ Default policy path: `configs/screening/default.toml` (relative to cwd; use an a
 # spellings: "arbitrum" | "base" | "bnb" | "ethereum"
 chains = ["base"]
 lookback_hours = 24
-limit = 50
+limit = 500
 
 [filters]
 min_tvl_usd = 50000.0
@@ -217,6 +218,25 @@ apogee strategy dynamic --chain base \
 
 Strategies poll every three minutes. `Ctrl-C` stops monitoring without closing the position. Static-active tightens one exit at half duration; static-inactive enables its rebound exit after 25% range penetration; dynamic retains the position width and half-swap rebalancing policy.
 
+### Learn (trade ledger)
+
+Apogee's fee-harvest loop has three stages: **Select** (the screener), **Operate** (position open/manage/close and strategies), and **Learn** (outcome recording). Learn is an append-only JSONL ledger: every successful `position open` and `position close` — including strategy closes, which use the same close path — appends one event keyed by `trade_id` (`{chain}:{token_id}`).
+
+```bash
+apogee learn list            # closed trades with outcome snapshot
+apogee learn list --all      # include open events
+apogee learn list --json     # JSON array of tagged TradeEvent objects
+apogee learn list --all --json
+```
+
+`--json` always emits a JSON array of tagged events (`"event": "opened" | "closed"`). Without `--all`, only closed events are included.
+
+The ledger defaults to `data/trades.jsonl` (gitignored; override with `APOGEE_LEARN_PATH`). Records are single-operator, append-only — no concurrent writers.
+
+A Learn write failure never reverses a completed on-chain trade: the capital path still returns success (token id / tx hashes print as usual). It logs a loud error on stderr. Set `APOGEE_LEARN_STRICT=1` to also exit non-zero **after** that success output, so automation can detect a missing ledger line without treating the trade itself as failed.
+
+The v1 close outcome is an **inventory delta snapshot** (collected token amounts at close plus transaction hashes), not tax-grade P&L — impermanent-loss and gas accounting are deferred.
+
 ### Keystores
 
 ```bash
@@ -236,6 +256,7 @@ Interactive key/password entry is preferred because CLI flags may be visible in 
 - `src/api/okx/` signs deterministic API requests and builds validated transactions using the same provider as position operations.
 - `src/api/the_graph/` provides authenticated GraphQL access and the Uniswap V3 hourly Subgraph adapter.
 - `src/screening/` holds provider-independent types, pure aggregation metrics, and read-only discovery orchestration.
+- `src/learn/` records position open/close outcomes to an append-only JSONL trade ledger.
 - `src/contracts/` contains compile-time `sol!` bindings.
 - `archive/` is historical and is not compiled or covered by quality gates.
 

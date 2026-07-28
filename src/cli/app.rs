@@ -8,6 +8,7 @@ use crate::{
     cli::commands::{
         chain::{DoctorArgs, PoolCommands, PositionCommands, StrategyCommands, SwapCommands},
         keystore::KeystoreCommands,
+        learn::LearnCommands,
         risk::RiskArgs,
         screener::ScreenerArgs,
     },
@@ -53,6 +54,9 @@ pub(crate) enum Commands {
     Doctor(DoctorArgs),
     /// Discover and rank Uniswap V3 pools from indexed market data (formerly `research`).
     Screener(ScreenerArgs),
+    /// Inspect the Learn trade ledger (Select → Operate → Learn).
+    #[command(subcommand)]
+    Learn(LearnCommands),
 }
 
 pub async fn run() -> Result<()> {
@@ -69,6 +73,7 @@ pub async fn run() -> Result<()> {
         Commands::Risk(arguments) => arguments.handle(),
         Commands::Doctor(arguments) => arguments.handle().await,
         Commands::Screener(arguments) => arguments.handle().await,
+        Commands::Learn(command) => command.handle(),
     }
 }
 
@@ -134,6 +139,26 @@ mod tests {
     fn screener_command_parses() {
         assert!(Cli::try_parse_from(["apogee", "screener", "--chain", "base"]).is_ok());
         assert!(Cli::try_parse_from(["apogee", "screener"]).is_ok());
+    }
+
+    #[test]
+    fn learn_list_parses() {
+        assert!(Cli::try_parse_from(["apogee", "learn", "list"]).is_ok());
+    }
+
+    #[test]
+    fn learn_list_json_parses() {
+        assert!(Cli::try_parse_from(["apogee", "learn", "list", "--json"]).is_ok());
+    }
+
+    #[test]
+    fn learn_list_all_parses() {
+        assert!(Cli::try_parse_from(["apogee", "learn", "list", "--all"]).is_ok());
+    }
+
+    #[test]
+    fn learn_list_json_all_parses() {
+        assert!(Cli::try_parse_from(["apogee", "learn", "list", "--json", "--all"]).is_ok());
     }
 
     #[test]

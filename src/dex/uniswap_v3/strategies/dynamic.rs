@@ -61,6 +61,7 @@ use crate::{
         position_manager::PositionManager,
         types::{PositionSnapshot, RawMintParams},
     },
+    learn::{OpenedRecord, record_open_after_success},
     utils::rpc::retry_read,
     utils::{
         constants::STRATEGY_POLL_INTERVAL,
@@ -285,6 +286,19 @@ where
             amount1_min: manager.minimum_amount(amount1_desired),
         })
         .await?;
+
+    // Learn: rebalance mints a new NFT outside open_position; record an open
+    // so later close_position can pair on trade_id. Old open remains open
+    // (synthetic close of the prior token_id is deferred).
+    let opened = OpenedRecord::from_raw_mint(
+        manager.chain().metadata().name,
+        position.token0,
+        position.token1,
+        Some(position.fee.to::<u32>()),
+        &minted,
+        "strategy:dynamic",
+    );
+    let _ = record_open_after_success(opened);
 
     if let Err(error) = manager.burn(position.token_id).await {
         tracing::warn!(

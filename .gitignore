@@ -19,3 +19,6 @@ target
 .env
 keystore
 /ignore
+
+# Learn trade ledger (position open/close records)
+/data

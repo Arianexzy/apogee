@@ -1,0 +1,174 @@
+use std::path::Path;
+
+use clap::Subcommand;
+use eyre::Result;
+
+use crate::learn::store::LearnStore;
+use crate::learn::types::{ClosedRecord, OpenedRecord, TradeEvent};
+
+#[derive(Debug, Subcommand)]
+pub enum LearnCommands {
+    /// List closed trades recorded by Learn.
+    List {
+        /// Also include open events (default shows closed trades only).
+        #[arg(long)]
+        all: bool,
+        /// Emit JSON instead of a text table.
+        ///
+        /// Always a JSON array of tagged `TradeEvent` objects (`"event":
+        /// "opened" | "closed"`). Without `--all`, only closed events.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+impl LearnCommands {
+    pub fn handle(self) -> Result<()> {
+        let store = LearnStore::from_env_or_default();
+        match self {
+            Self::List { all, json } => {
+                let events = list_events_for_flags(&store, all)?;
+                if json {
+                    println!("{}", serde_json::to_string_pretty(&events)?);
+                } else {
+                    print_text_list(
+                        store.path(),
+                        if all {
+                            "No trades recorded"
+                        } else {
+                            "No closed trades recorded"
+                        },
+                        &events,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Builds the event list for `learn list` flags (shared with tests).
+fn list_events_for_flags(store: &LearnStore, all: bool) -> Result<Vec<TradeEvent>> {
+    if all {
+        store.list_events()
+    } else {
+        Ok(store
+            .list_closed()?
+            .into_iter()
+            .map(TradeEvent::Closed)
+            .collect())
+    }
+}
+
+fn print_text_list(path: &Path, empty_message: &str, events: &[TradeEvent]) {
+    println!("Learn ledger: {}", path.display());
+    if events.is_empty() {
+        println!("{empty_message}");
+    } else {
+        for event in events {
+            println!("{}", format_event(event));
+        }
+    }
+}
+
+fn format_event(event: &TradeEvent) -> String {
+    match event {
+        TradeEvent::Opened(record) => format!("opened  {}", format_opened(record)),
+        TradeEvent::Closed(record) => format!("closed  {}", format_closed(record)),
+    }
+}
+
+fn format_opened(record: &OpenedRecord) -> String {
+    format!(
+        "{} chain={} token_id={} liq={} amount0={} amount1={} tx={} source={}",
+        record.trade_id,
+        record.chain,
+        record.token_id,
+        record.liquidity,
+        record.amount0,
+        record.amount1,
+        record.tx_hash,
+        record.source
+    )
+}
+
+fn format_closed(record: &ClosedRecord) -> String {
+    format!(
+        "{} chain={} token_id={} collected0={} collected1={} close_tx={} swap_tx={}",
+        record.trade_id,
+        record.chain,
+        record.token_id,
+        record.collected_amount0,
+        record.collected_amount1,
+        record.close_tx_hash,
+        record.swap_tx_hash.as_deref().unwrap_or("-")
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::learn::types::trade_id;
+
+    fn sample_opened() -> OpenedRecord {
+        OpenedRecord {
+            trade_id: trade_id("base", "1"),
+            chain: "base".to_string(),
+            pool: None,
+            token0: "0xa".to_string(),
+            token1: "0xb".to_string(),
+            fee_tier: Some(500),
+            token_id: "1".to_string(),
+            liquidity: "10".to_string(),
+            amount0: "1".to_string(),
+            amount1: "2".to_string(),
+            price_lower: None,
+            price_upper: None,
+            tx_hash: "0xopen".to_string(),
+            source: "manual".to_string(),
+            at: "2026-07-28T00:00:00Z".to_string(),
+        }
+    }
+
+    fn sample_closed() -> ClosedRecord {
+        ClosedRecord {
+            trade_id: trade_id("base", "1"),
+            chain: "base".to_string(),
+            token_id: "1".to_string(),
+            at: "2026-07-28T01:00:00Z".to_string(),
+            close_tx_hash: "0xclose".to_string(),
+            swap_tx_hash: None,
+            collected_amount0: "1".to_string(),
+            collected_amount1: "2".to_string(),
+            outcome_note: None,
+        }
+    }
+
+    #[test]
+    fn list_events_default_is_closed_trade_events_with_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LearnStore::new(dir.path().join("trades.jsonl"));
+        store.record_opened(&sample_opened()).unwrap();
+        store.record_closed(&sample_closed()).unwrap();
+
+        let events = list_events_for_flags(&store, false).unwrap();
+        assert_eq!(events.len(), 1);
+        let json = serde_json::to_string(&events).unwrap();
+        assert!(json.contains("\"event\":\"closed\""));
+        assert!(!json.contains("\"event\":\"opened\""));
+    }
+
+    #[test]
+    fn list_events_all_includes_opened_and_closed_tags() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = LearnStore::new(dir.path().join("trades.jsonl"));
+        store.record_opened(&sample_opened()).unwrap();
+        store.record_closed(&sample_closed()).unwrap();
+
+        let events = list_events_for_flags(&store, true).unwrap();
+        assert_eq!(events.len(), 2);
+        let json = serde_json::to_string(&events).unwrap();
+        assert!(json.contains("\"event\":\"opened\""));
+        assert!(json.contains("\"event\":\"closed\""));
+    }
+}

@@ -29,6 +29,10 @@ use crate::{
             OpenPositionParams, PoolSnapshot, PositionSnapshot, RawMintParams,
         },
     },
+    learn::{
+        ClosedRecord, LearnWriteOutcome, OpenedRecord, record_close_after_success,
+        record_open_after_success,
+    },
     utils::{
         constants::TRANSACTION_DEADLINE,
         helpers::{AssetPair, deadline_after},
@@ -143,18 +147,31 @@ where
             bail!("price range collapses after snapping to pool tick spacing");
         }
 
-        self.mint(RawMintParams {
-            token0: params.token0,
-            token1: params.token1,
-            fee: pool.fee,
-            tick_lower,
-            tick_upper,
-            amount0_desired,
-            amount1_desired,
-            amount0_min: effective_minimum(params.amount0_min, amount0_desired, self.slippage),
-            amount1_min: effective_minimum(params.amount1_min, amount1_desired, self.slippage),
-        })
-        .await
+        let outcome = self
+            .mint(RawMintParams {
+                token0: params.token0,
+                token1: params.token1,
+                fee: pool.fee,
+                tick_lower,
+                tick_upper,
+                amount0_desired,
+                amount1_desired,
+                amount0_min: effective_minimum(params.amount0_min, amount0_desired, self.slippage),
+                amount1_min: effective_minimum(params.amount1_min, amount1_desired, self.slippage),
+            })
+            .await?;
+        let record = OpenedRecord::from_mint(
+            self.chain().metadata().name,
+            &params,
+            &outcome,
+            Some(pool.fee.to::<u32>()),
+        );
+        log_learn_after_capital(
+            record_open_after_success(record),
+            "open",
+            &outcome.token_id.to_string(),
+        );
+        Ok(outcome)
     }
 
     pub async fn mint(&self, params: RawMintParams) -> Result<MintOutcome> {
@@ -206,11 +223,19 @@ where
         let collected = self.collect(token_id).await?;
         let swap_hash = self.swap_collected_volatile(pair, collected).await?;
         let burned = self.burn(token_id).await?;
-        Ok(CloseOutcome {
+        let outcome = CloseOutcome {
             token_id,
             burned,
             swap_hash,
-        })
+            collected,
+        };
+        let record = ClosedRecord::from_close(self.chain().metadata().name, &outcome);
+        log_learn_after_capital(
+            record_close_after_success(record),
+            "close",
+            &outcome.token_id.to_string(),
+        );
+        Ok(outcome)
     }
 
     pub async fn decrease_liquidity(
@@ -439,6 +464,18 @@ fn ensure_balance(token: Address, available: U256, required: U256) -> Result<()>
         bail!("insufficient balance for {token}: available {available}, required {required}");
     }
     Ok(())
+}
+
+/// Logs Learn write failures after capital success without affecting the capital Result.
+fn log_learn_after_capital(outcome: LearnWriteOutcome, op: &str, token_id: &str) {
+    if let LearnWriteOutcome::Failed { error, .. } = outcome {
+        tracing::error!(
+            %error,
+            op,
+            token_id,
+            "learn record failed after successful capital operation; trade result unaffected"
+        );
+    }
 }
 
 fn effective_minimum(explicit: U256, desired: U256, slippage: SlippageBps) -> U256 {

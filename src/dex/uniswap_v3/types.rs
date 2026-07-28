@@ -82,6 +82,7 @@ pub struct CloseOutcome {
     pub token_id: U256,
     pub burned: TransactionOutcome,
     pub swap_hash: Option<B256>,
+    pub collected: CollectOutcome,
 }
 
 #[derive(Debug, Clone, PartialEq)]

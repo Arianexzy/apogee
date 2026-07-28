@@ -80,38 +80,18 @@ impl ScreenerArgs {
         let mut errors: Vec<ChainDiscoveryError> = Vec::new();
 
         for &chain_name in &run.chains {
-            match Self::discover_one(chain_name, &policy, &run, &client, multi).await {
-                Ok(report) => {
-                    sources.extend(report.sources);
-                    pools.extend(report.pools);
-                }
-                Err(err) => {
-                    let message = format!("{err:#}");
-                    eprintln!("warning: pool discovery failed for {chain_name}: {message}");
-                    errors.push(ChainDiscoveryError {
-                        chain: chain_name,
-                        message,
-                    });
-                    // Single-chain runs still hard-fail (no survivors to report).
-                    if !multi {
-                        return Err(err)
-                            .wrap_err_with(|| format!("pool discovery failed for {chain_name}"));
-                    }
-                }
-            }
+            let result = Self::discover_one(chain_name, &policy, &run, &client, multi).await;
+            accumulate_chain_result(
+                multi,
+                chain_name,
+                result,
+                &mut sources,
+                &mut pools,
+                &mut errors,
+            )?;
         }
 
-        if sources.is_empty() {
-            if errors.is_empty() {
-                eyre::bail!("pool discovery returned no sources");
-            }
-            let summary = errors
-                .iter()
-                .map(|e| format!("{}: {}", e.chain, e.message))
-                .collect::<Vec<_>>()
-                .join("; ");
-            eyre::bail!("pool discovery failed for all selected chains: {summary}");
-        }
+        ensure_any_sources(&sources, &errors)?;
 
         let report = merge_and_rank_snapshots_with_errors(sources, pools, limit, errors)?;
 
@@ -164,6 +144,56 @@ impl ScreenerArgs {
         let provider = chain.clone().http_provider();
         discover_pools_on_chain(request, policy, &chain, &provider, client).await
     }
+}
+
+/// Folds one chain's discovery result into multi-chain accumulators.
+///
+/// Single-chain runs hard-fail on discovery error. Multi-chain runs record the
+/// error and continue so healthy chains can still rank.
+fn accumulate_chain_result(
+    multi: bool,
+    chain_name: ChainName,
+    result: Result<PoolDiscoveryReport>,
+    sources: &mut Vec<SourceMetadata>,
+    pools: &mut Vec<PoolMarketSnapshot>,
+    errors: &mut Vec<ChainDiscoveryError>,
+) -> Result<()> {
+    match result {
+        Ok(report) => {
+            sources.extend(report.sources);
+            pools.extend(report.pools);
+            Ok(())
+        }
+        Err(err) => {
+            let message = format!("{err:#}");
+            eprintln!("warning: pool discovery failed for {chain_name}: {message}");
+            errors.push(ChainDiscoveryError {
+                chain: chain_name,
+                message,
+            });
+            if multi {
+                Ok(())
+            } else {
+                Err(err).wrap_err_with(|| format!("pool discovery failed for {chain_name}"))
+            }
+        }
+    }
+}
+
+/// Requires at least one successful source after the per-chain loop.
+fn ensure_any_sources(sources: &[SourceMetadata], errors: &[ChainDiscoveryError]) -> Result<()> {
+    if !sources.is_empty() {
+        return Ok(());
+    }
+    if errors.is_empty() {
+        eyre::bail!("pool discovery returned no sources");
+    }
+    let summary = errors
+        .iter()
+        .map(|e| format!("{}: {}", e.chain, e.message))
+        .collect::<Vec<_>>()
+        .join("; ");
+    eyre::bail!("pool discovery failed for all selected chains: {summary}");
 }
 
 fn print_json(report: &PoolDiscoveryReport) -> Result<()> {
@@ -392,5 +422,97 @@ mod tests {
         assert!(Cli::try_parse_from(["apogee", "research"]).is_err());
         assert!(Cli::try_parse_from(["apogee", "research", "pools"]).is_err());
         assert!(Cli::try_parse_from(["apogee", "screener", "pools"]).is_err());
+    }
+
+    #[test]
+    fn accumulate_single_chain_fail_returns_err() {
+        let mut sources = Vec::new();
+        let mut pools = Vec::new();
+        let mut errors = Vec::new();
+        let result = accumulate_chain_result(
+            false,
+            ChainName::Base,
+            Err(eyre::eyre!("subgraph down")),
+            &mut sources,
+            &mut pools,
+            &mut errors,
+        );
+        assert!(result.is_err());
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].chain, ChainName::Base);
+        assert!(sources.is_empty());
+    }
+
+    #[test]
+    fn accumulate_multi_one_fail_keeps_survivors() {
+        let mut sources = Vec::new();
+        let mut pools = Vec::new();
+        let mut errors = Vec::new();
+        accumulate_chain_result(
+            true,
+            ChainName::Base,
+            Ok(sample_report()),
+            &mut sources,
+            &mut pools,
+            &mut errors,
+        )
+        .expect("ok");
+        accumulate_chain_result(
+            true,
+            ChainName::Ethereum,
+            Err(eyre::eyre!("stale")),
+            &mut sources,
+            &mut pools,
+            &mut errors,
+        )
+        .expect("soft fail");
+        assert_eq!(sources.len(), 1);
+        assert_eq!(pools.len(), 1);
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].chain, ChainName::Ethereum);
+        ensure_any_sources(&sources, &errors).expect("has survivors");
+    }
+
+    #[test]
+    fn ensure_any_sources_all_failed_errors() {
+        let errors = vec![ChainDiscoveryError {
+            chain: ChainName::Base,
+            message: "boom".into(),
+        }];
+        let err = ensure_any_sources(&[], &errors).unwrap_err();
+        let message = format!("{err:#}");
+        assert!(message.contains("all selected chains"), "got: {message}");
+        assert!(message.contains("base"), "got: {message}");
+    }
+
+    #[test]
+    fn accumulate_multi_all_ok_merges_sources() {
+        let mut sources = Vec::new();
+        let mut pools = Vec::new();
+        let mut errors = Vec::new();
+        let mut second = sample_report();
+        second.sources[0].chain = ChainName::Ethereum;
+        second.pools[0].key.chain = ChainName::Ethereum;
+        accumulate_chain_result(
+            true,
+            ChainName::Base,
+            Ok(sample_report()),
+            &mut sources,
+            &mut pools,
+            &mut errors,
+        )
+        .unwrap();
+        accumulate_chain_result(
+            true,
+            ChainName::Ethereum,
+            Ok(second),
+            &mut sources,
+            &mut pools,
+            &mut errors,
+        )
+        .unwrap();
+        assert_eq!(sources.len(), 2);
+        assert_eq!(pools.len(), 2);
+        assert!(errors.is_empty());
     }
 }
