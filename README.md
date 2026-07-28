@@ -4,15 +4,25 @@ Apogee is a Rust CLI for inspecting Uniswap V3 pools, managing concentrated-liqu
 
 > Apogee submits irreversible on-chain transactions for position, swap, and strategy commands. Verify chain, pool, token, amount, and slippage settings with a small wallet before using meaningful capital. Pool discovery is read-only and does not submit transactions.
 
+## Product stages
+
+Apogee’s fee-harvest product is a closed loop of three stages:
+
+| Stage | Role | Commands (examples) |
+|-------|------|---------------------|
+| **Select** | Rank and filter pools worth considering (read-only screen; later research/scoring stays here) | `apogee screener` |
+| **Operate** | Open, size/risk, manage/monitor, and close positions and strategies | `apogee position …`, `apogee strategy …`, `apogee risk …`, swaps |
+| **Learn** | Record open/close outcomes for later comparison (analysis that feeds Select is future work) | `apogee learn list` |
+
+**Loop:** Select surfaces candidates → Operate runs the position → Learn records the outcome → (later) Learn may bias Select.
+
+Agent and contributor layout guidance lives in [`AGENTS.md`](AGENTS.md) (stage map and soft boundaries). Code is not required to live under folders named Select/Operate/Learn; Uniswap V3 Operate logic stays under `src/dex/uniswap_v3/` as the protocol adapter.
+
 ## Capabilities
 
-- Discover and rank Uniswap V3 pools on Base, Ethereum, Arbitrum, and BNB from indexed Subgraph data (`apogee screener`, TOML policy filters).
-- Inspect pool price, fee tier, liquidity, and tick spacing.
-- Open, collect, close, and burn Uniswap V3 positions.
-- Estimate uncollected fees and pre-trade downside risk.
-- Route exact or whole-balance swaps through OKX.
-- Run static-active, static-inactive, and dynamic strategies.
-- Record position open/close outcomes to a local trade ledger (`apogee learn list`).
+- **Select:** Discover and rank Uniswap V3 pools on Base, Ethereum, Arbitrum, and BNB from indexed Subgraph data (`apogee screener`, TOML policy filters).
+- **Operate:** Inspect pool price, fee tier, liquidity, and tick spacing; open, collect, close, and burn Uniswap V3 positions; estimate uncollected fees and pre-trade downside risk; route exact or whole-balance swaps through OKX; run static-active, static-inactive, and dynamic strategies.
+- **Learn:** Record position open/close outcomes to a local trade ledger (`apogee learn list`).
 - Create and manage encrypted Alloy keystores.
 
 ## Install
@@ -96,9 +106,9 @@ apogee screener --chain ethereum --chain arbitrum --limit 20
 apogee screener --policy configs/screening/default.toml --json
 ```
 
-### Pool discovery (screener)
+### Select — pool discovery (screener)
 
-`apogee screener` is a **read-only** market screen over Uniswap V3 hourly Subgraph data (formerly `apogee research pools`). It does not open positions, recommend trades, or load a wallet.
+`apogee screener` is the **Select** stage: a **read-only** market screen over Uniswap V3 hourly Subgraph data (formerly `apogee research pools`). It does not open positions, recommend trades, or load a wallet.
 
 **One policy file owns session defaults.** Edit `configs/screening/default.toml` for chains, lookback, limit, and junk filters. CLI flags override only when you pass them.
 
@@ -184,7 +194,7 @@ apogee pool inspect --chain base --pool-address 0x...
 
 Token addresses and fee tiers should match. Tick, TVL, or liquidity may differ because `pool inspect` reads the current RPC head while the screener is pinned to the Subgraph’s indexed block (often slightly older).
 
-### Positions
+### Operate — positions
 
 ```bash
 apogee position open --chain base \
@@ -202,7 +212,7 @@ Position prices are human-readable token1-per-token0 values; desired amounts are
 
 `position close` withdraws and collects the position, swaps only the collected volatile amount into the chain settlement token, then burns the empty NFT. The settlement token is USDC except on BNB Chain, where it is USDT. Reference/reference pairs skip liquidation; pairs with no configured reference asset are rejected before liquidity is removed.
 
-### Swaps
+### Operate — swaps
 
 ```bash
 apogee swap exact --chain base \
@@ -215,7 +225,7 @@ Swap amounts use raw token base units. The whole-balance command also supports t
 
 OKX transaction calldata, sender, target, chain, and native value are validated before submission. Once a transaction hash exists, Apogee waits for that transaction and never retries the submission.
 
-### Strategies
+### Operate — strategies
 
 ```bash
 apogee strategy static-active --chain base \
@@ -230,9 +240,9 @@ apogee strategy dynamic --chain base \
 
 Strategies poll every three minutes. `Ctrl-C` stops monitoring without closing the position. Static-active tightens one exit at half duration; static-inactive enables its rebound exit after 25% range penetration; dynamic retains the position width and half-swap rebalancing policy.
 
-### Learn (trade ledger)
+### Learn — trade ledger
 
-Apogee's fee-harvest loop has three stages: **Select** (the screener), **Operate** (position open/manage/close and strategies), and **Learn** (outcome recording). Learn is an append-only JSONL ledger: every successful `position open` and `position close` — including strategy closes, which use the same close path — appends one event keyed by `trade_id` (`{chain}:{token_id}`).
+**Learn** is the third product stage (see [Product stages](#product-stages)): an append-only JSONL ledger of trade outcomes. Every successful `position open` and `position close` — including strategy closes, which use the same close path — appends one event keyed by `trade_id` (`{chain}:{token_id}`).
 
 ```bash
 apogee learn list            # closed trades with outcome snapshot
