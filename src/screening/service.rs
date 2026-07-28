@@ -1,7 +1,7 @@
 //! Read-only pool discovery orchestration.
 //!
 //! Pipeline: resolve Subgraph source → fetch `_meta` → check freshness vs RPC
-//! head → fetch hourly rows → aggregate/sort → apply limit →
+//! head → fetch hourly rows → aggregate → policy filter → sort → optional limit →
 //! [`PoolDiscoveryReport`].
 //!
 //! Prefer [`discover_pools_on_chain`] at production call sites: it validates the
@@ -9,8 +9,9 @@
 //! discovery. [`discover_pools`] accepts a pre-resolved head for tests and
 //! advanced callers.
 //!
-//! This module never constructs a wallet or submits transactions. Gross fee APR
-//! in the report remains a ranking heuristic only (see [`crate::screening::metrics`]).
+//! Multi-chain runs call single-chain discovery with no limit, then
+//! [`merge_and_rank_snapshots`]. This module never constructs a wallet or
+//! submits transactions. Gross fee APR remains a ranking heuristic only.
 
 use std::future::Future;
 
@@ -26,7 +27,9 @@ use crate::{
     },
     chains::{Chain, ChainName, validate_provider_chain},
     screening::{
-        aggregate_pool_hours,
+        aggregate_pool_hours, filter_snapshots,
+        policy::ScreeningPolicy,
+        sort_pool_snapshots,
         types::{PoolDiscoveryReport, PoolMarketSnapshot, SourceMetadata},
     },
 };
@@ -34,21 +37,18 @@ use crate::{
 /// Stable provenance label for The Graph as an index provider.
 const SOURCE_PROVIDER: &str = "the_graph";
 
-/// Parameters for a single discovery run.
+/// Parameters for a single-chain discovery run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DiscoveryRequest {
     /// Chain whose Uniswap V3 Subgraph to query.
     pub chain: ChainName,
     /// Indexed hourly lookback length (must be ≥ 1).
     pub lookback_hours: u32,
-    /// Maximum pools to keep after ranking (must be ≥ 1).
-    pub limit: usize,
+    /// Maximum pools after ranking. `None` returns all policy survivors (multi-chain).
+    pub limit: Option<usize>,
 }
 
 /// Discover pools after validating the RPC endpoint and reading its head block.
-///
-/// Ensures `request.chain` matches `chain.metadata().name`, checks the provider
-/// chain ID, then runs the full discovery pipeline.
 ///
 /// # Errors
 ///
@@ -56,6 +56,7 @@ pub struct DiscoveryRequest {
 /// error from [`discover_pools`].
 pub async fn discover_pools_on_chain<C, P>(
     request: DiscoveryRequest,
+    policy: &ScreeningPolicy,
     chain: &C,
     provider: &P,
     client: &TheGraphClient,
@@ -65,7 +66,7 @@ where
     P: Provider<C::Network>,
 {
     let rpc_head_block = resolve_rpc_head(request.chain, chain, provider).await?;
-    discover_pools(request, rpc_head_block, client).await
+    discover_pools(request, policy, rpc_head_block, client).await
 }
 
 /// Validate RPC chain ID and return the current head block.
@@ -106,11 +107,13 @@ where
 /// fetch/aggregation errors, or invalid request fields.
 pub async fn discover_pools(
     request: DiscoveryRequest,
+    policy: &ScreeningPolicy,
     rpc_head_block: u64,
     client: &TheGraphClient,
 ) -> Result<PoolDiscoveryReport> {
     discover_pools_with(
         request,
+        policy,
         rpc_head_block,
         |subgraph_id| {
             let subgraph_id = subgraph_id.to_string();
@@ -125,9 +128,31 @@ pub async fn discover_pools(
     .await
 }
 
+/// Merge multi-chain filtered snapshots, sort, and apply a global limit.
+///
+/// # Errors
+///
+/// `limit == 0`, or empty `sources` when pools is non-empty.
+pub fn merge_and_rank_snapshots(
+    sources: Vec<SourceMetadata>,
+    mut pools: Vec<PoolMarketSnapshot>,
+    limit: usize,
+) -> Result<PoolDiscoveryReport> {
+    if limit == 0 {
+        eyre::bail!("limit must be >= 1");
+    }
+    if sources.is_empty() && !pools.is_empty() {
+        eyre::bail!("sources must not be empty when pools are present");
+    }
+    sort_pool_snapshots(&mut pools);
+    let pools = apply_discovery_limit(pools, limit)?;
+    Ok(PoolDiscoveryReport { sources, pools })
+}
+
 /// Full discovery pipeline with injectable Subgraph I/O (unit tests).
 async fn discover_pools_with<FetchMeta, FetchHours, MetaFut, HoursFut>(
     request: DiscoveryRequest,
+    policy: &ScreeningPolicy,
     rpc_head_block: u64,
     mut fetch_meta: FetchMeta,
     mut fetch_hours: FetchHours,
@@ -143,17 +168,18 @@ where
     let descriptor = uniswap_v3_descriptor(request.chain)?;
     let meta = fetch_meta(descriptor.subgraph_id.as_str())
         .await
-        .wrap_err("failed to fetch Subgraph _meta")?;
+        .wrap_err_with(|| format!("failed to fetch Subgraph _meta for {}", request.chain))?;
 
     check_subgraph_freshness(
         meta.block_number,
         rpc_head_block,
         descriptor.max_index_lag_blocks,
-    )?;
+    )
+    .wrap_err_with(|| format!("Subgraph freshness check failed for {}", request.chain))?;
 
     let hours = fetch_hours(&descriptor, &meta, request.lookback_hours)
         .await
-        .wrap_err("failed to fetch poolHourDatas")?;
+        .wrap_err_with(|| format!("failed to fetch poolHourDatas for {}", request.chain))?;
 
     let (window_start, window_end) =
         hourly_window(meta.block_timestamp_unix, request.lookback_hours)?;
@@ -161,10 +187,18 @@ where
     let pools = aggregate_pool_hours(&hours, window_start, window_end, request.lookback_hours)
         .wrap_err("failed to aggregate pool hours")?;
 
-    let pools = apply_discovery_limit(pools, request.limit)?;
     let source = build_source_metadata(&descriptor, &meta, rpc_head_block)?;
+    let mut pools = filter_snapshots(policy, &pools, source.indexed_at);
+    sort_pool_snapshots(&mut pools);
+    let pools = match request.limit {
+        Some(limit) => apply_discovery_limit(pools, limit)?,
+        None => pools,
+    };
 
-    Ok(PoolDiscoveryReport { source, pools })
+    Ok(PoolDiscoveryReport {
+        sources: vec![source],
+        pools,
+    })
 }
 
 /// Compare Subgraph indexed block to RPC head.
@@ -194,7 +228,7 @@ fn validate_request(request: DiscoveryRequest) -> Result<()> {
     if request.lookback_hours == 0 {
         eyre::bail!("lookback_hours must be >= 1");
     }
-    if request.limit == 0 {
+    if let Some(0) = request.limit {
         eyre::bail!("limit must be >= 1");
     }
     Ok(())
@@ -227,6 +261,7 @@ fn build_source_metadata(
             )
         })?;
     Ok(SourceMetadata {
+        chain: descriptor.chain,
         provider: SOURCE_PROVIDER.to_string(),
         subgraph_id: descriptor.subgraph_id.clone(),
         deployment: meta.deployment.clone(),
@@ -254,7 +289,7 @@ mod tests {
         api::the_graph::DEFAULT_BASE_UNISWAP_V3_SUBGRAPH_ID,
         chains::{ChainMetadata, ReceiptPolicy},
         config::app::Signer,
-        screening::{DexProtocol, PoolKey, TokenMetadata},
+        screening::{DexProtocol, PoolKey, ScreeningPolicy, TokenMetadata, aggregate_pool_hours},
     };
 
     const TIP: i64 = 1_699_999_200;
@@ -324,13 +359,23 @@ mod tests {
         assert!(format!("{err:#}").contains("ahead of RPC"));
     }
 
+    fn loose_policy() -> ScreeningPolicy {
+        ScreeningPolicy {
+            min_tvl_usd: 0.0,
+            min_volume_usd: 0.0,
+            min_pair_age_hours: 0.0,
+            min_transaction_count: 0,
+            min_volume_tvl_ratio: None,
+        }
+    }
+
     #[test]
     fn rejects_zero_lookback_and_limit() {
         assert!(
             validate_request(DiscoveryRequest {
                 chain: ChainName::Base,
                 lookback_hours: 0,
-                limit: 10,
+                limit: Some(10),
             })
             .is_err()
         );
@@ -338,7 +383,7 @@ mod tests {
             validate_request(DiscoveryRequest {
                 chain: ChainName::Base,
                 lookback_hours: 24,
-                limit: 0,
+                limit: Some(0),
             })
             .is_err()
         );
@@ -349,13 +394,15 @@ mod tests {
         let request = DiscoveryRequest {
             chain: ChainName::Base,
             lookback_hours: 1,
-            limit: 50,
+            limit: Some(50),
         };
         let indexed = 1_000_u64;
         let rpc_head = indexed + 50;
+        let policy = loose_policy();
 
         let report = discover_pools_with(
             request,
+            &policy,
             rpc_head,
             |_id| async move { Ok(sample_meta(indexed)) },
             |_descriptor, _meta, _lookback| async move { Ok(Vec::new()) },
@@ -364,14 +411,19 @@ mod tests {
         .expect("discover");
 
         assert!(report.pools.is_empty());
-        assert_eq!(report.source.provider, "the_graph");
+        assert_eq!(report.sources.len(), 1);
+        assert_eq!(report.sources[0].provider, "the_graph");
+        assert_eq!(report.sources[0].chain, ChainName::Base);
         assert_eq!(
-            report.source.subgraph_id,
+            report.sources[0].subgraph_id,
             DEFAULT_BASE_UNISWAP_V3_SUBGRAPH_ID
         );
-        assert_eq!(report.source.indexed_block, indexed);
-        assert_eq!(report.source.rpc_head_block, rpc_head);
-        assert_eq!(report.source.indexed_at, Utc.timestamp_opt(TIP, 0).unwrap());
+        assert_eq!(report.sources[0].indexed_block, indexed);
+        assert_eq!(report.sources[0].rpc_head_block, rpc_head);
+        assert_eq!(
+            report.sources[0].indexed_at,
+            Utc.timestamp_opt(TIP, 0).unwrap()
+        );
     }
 
     #[tokio::test]
@@ -379,7 +431,7 @@ mod tests {
         let request = DiscoveryRequest {
             chain: ChainName::Base,
             lookback_hours: 1,
-            limit: 1,
+            limit: Some(1),
         };
         let key_low = PoolKey {
             chain: ChainName::Base,
@@ -392,9 +444,11 @@ mod tests {
             address: address!("0x0000000000000000000000000000000000000002"),
         };
         let indexed = 1_000_u64;
+        let policy = loose_policy();
 
         let report = discover_pools_with(
             request,
+            &policy,
             indexed,
             |_id| async move { Ok(sample_meta(indexed)) },
             move |_descriptor, _meta, _lookback| {
@@ -410,18 +464,66 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pipeline_filters_low_tvl_before_limit() {
+        let request = DiscoveryRequest {
+            chain: ChainName::Base,
+            lookback_hours: 1,
+            limit: Some(1),
+        };
+        let key_junk = PoolKey {
+            chain: ChainName::Base,
+            protocol: DexProtocol::UniswapV3,
+            address: address!("0x0000000000000000000000000000000000000001"),
+        };
+        let key_good = PoolKey {
+            chain: ChainName::Base,
+            protocol: DexProtocol::UniswapV3,
+            address: address!("0x0000000000000000000000000000000000000002"),
+        };
+        let indexed = 1_000_u64;
+        let policy = ScreeningPolicy {
+            min_tvl_usd: 5_000.0,
+            min_volume_usd: 0.0,
+            min_pair_age_hours: 0.0,
+            min_transaction_count: 0,
+            min_volume_tvl_ratio: None,
+        };
+
+        let report = discover_pools_with(
+            request,
+            &policy,
+            indexed,
+            |_id| async move { Ok(sample_meta(indexed)) },
+            move |_descriptor, _meta, _lookback| {
+                let mut junk = sample_hour(key_junk, 100.0);
+                junk.tvl_usd = 100.0;
+                let mut good = sample_hour(key_good, 1.0);
+                good.tvl_usd = 10_000.0;
+                async move { Ok(vec![junk, good]) }
+            },
+        )
+        .await
+        .expect("discover");
+
+        assert_eq!(report.pools.len(), 1);
+        assert_eq!(report.pools[0].key.address, key_good.address);
+    }
+
+    #[tokio::test]
     async fn pipeline_rejects_stale_subgraph_before_fetching_hours() {
         let request = DiscoveryRequest {
             chain: ChainName::Base,
             lookback_hours: 1,
-            limit: 10,
+            limit: Some(10),
         };
         let indexed = 1_000_u64;
         let rpc_head = indexed + MAX_LAG + 1;
         let mut hours_called = false;
+        let policy = loose_policy();
 
         let err = discover_pools_with(
             request,
+            &policy,
             rpc_head,
             |_id| async move { Ok(sample_meta(indexed)) },
             |_descriptor, _meta, _lookback| {
@@ -442,13 +544,15 @@ mod tests {
     #[tokio::test]
     async fn pipeline_rejects_unsupported_chain_before_io() {
         let request = DiscoveryRequest {
-            chain: ChainName::Ethereum,
+            chain: ChainName::Polygon,
             lookback_hours: 1,
-            limit: 10,
+            limit: Some(10),
         };
         let mut meta_called = false;
+        let policy = loose_policy();
         let err = discover_pools_with(
             request,
+            &policy,
             1_000,
             |_id| {
                 meta_called = true;
@@ -460,6 +564,61 @@ mod tests {
         .expect_err("no source");
         assert!(format!("{err:#}").contains("screener source configured"));
         assert!(!meta_called);
+    }
+
+    #[test]
+    fn merge_and_rank_sorts_across_chains() {
+        let tip = Utc.timestamp_opt(TIP, 0).unwrap();
+        let mut a = sample_hour(
+            PoolKey {
+                chain: ChainName::Base,
+                protocol: DexProtocol::UniswapV3,
+                address: address!("0x0000000000000000000000000000000000000001"),
+            },
+            1.0,
+        );
+        a.tvl_usd = 1_000.0;
+        let mut b = sample_hour(
+            PoolKey {
+                chain: ChainName::Ethereum,
+                protocol: DexProtocol::UniswapV3,
+                address: address!("0x0000000000000000000000000000000000000002"),
+            },
+            50.0,
+        );
+        b.tvl_usd = 1_000.0;
+
+        let pools = vec![
+            aggregate_pool_hours(&[a], TIP, TIP, 1).unwrap().remove(0),
+            aggregate_pool_hours(&[b], TIP, TIP, 1).unwrap().remove(0),
+        ];
+        let report = merge_and_rank_snapshots(
+            vec![
+                SourceMetadata {
+                    chain: ChainName::Base,
+                    provider: "the_graph".into(),
+                    subgraph_id: "a".into(),
+                    deployment: "d".into(),
+                    indexed_block: 1,
+                    indexed_at: tip,
+                    rpc_head_block: 1,
+                },
+                SourceMetadata {
+                    chain: ChainName::Ethereum,
+                    provider: "the_graph".into(),
+                    subgraph_id: "b".into(),
+                    deployment: "d".into(),
+                    indexed_block: 2,
+                    indexed_at: tip,
+                    rpc_head_block: 2,
+                },
+            ],
+            pools,
+            10,
+        )
+        .expect("merge");
+        assert_eq!(report.pools[0].key.chain, ChainName::Ethereum);
+        assert_eq!(report.sources.len(), 2);
     }
 
     // --- RPC head acquisition ------------------------------------------------

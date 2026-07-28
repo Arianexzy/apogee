@@ -1,5 +1,7 @@
 //! CLI for Uniswap V3 pool discovery research commands.
 
+use std::{collections::HashSet, path::PathBuf};
+
 use clap::{Args, Subcommand};
 use eyre::{Context, Result};
 
@@ -8,7 +10,8 @@ use crate::{
     chains::{Chain, ChainName, SupportedChain},
     config::the_graph::TheGraphConfig,
     screening::{
-        DiscoveryRequest, PoolDiscoveryReport, PoolMarketSnapshot, discover_pools_on_chain,
+        DEFAULT_POLICY_PATH, DiscoveryRequest, PoolDiscoveryReport, PoolMarketSnapshot,
+        ScreeningPolicy, SourceMetadata, discover_pools_on_chain, merge_and_rank_snapshots,
     },
 };
 
@@ -22,15 +25,19 @@ pub enum ResearchCommands {
     /// LP return (excludes IL, LVR, range, gas, slippage, and taxes). Uses an
     /// indexed hourly Subgraph window, not a second-precise rolling interval.
     ///
-    /// Requires the chain HTTP RPC URL and THE_GRAPH_API_KEY. Does not load a
+    /// Screening thresholds load from a TOML policy file (`--policy`), not CLI flags.
+    ///
+    /// Requires each chain's HTTP RPC URL and THE_GRAPH_API_KEY. Does not load a
     /// wallet or OKX credentials.
     Pools(ResearchPoolsArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct ResearchPoolsArgs {
-    #[arg(long, value_enum)]
-    chain: ChainName,
+    /// Chain(s) to screen. Repeat the flag for multi-chain (merged ranking).
+    /// Defaults to base when omitted.
+    #[arg(long, value_enum, num_args = 1.., default_values_t = vec![ChainName::Base])]
+    chain: Vec<ChainName>,
 
     /// Indexed lookback length in hours (1–168).
     #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u32).range(1..=168))]
@@ -39,6 +46,10 @@ pub struct ResearchPoolsArgs {
     /// Maximum pools to display after ranking (1–500).
     #[arg(long, default_value_t = 50, value_parser = clap::value_parser!(u32).range(1..=500))]
     limit: u32,
+
+    /// Path to TOML screening policy (junk-filter thresholds).
+    #[arg(long, default_value = DEFAULT_POLICY_PATH)]
+    policy: PathBuf,
 
     /// Emit the full PoolDiscoveryReport as pretty JSON on stdout.
     #[arg(long, default_value_t = false)]
@@ -55,32 +66,37 @@ impl ResearchCommands {
 
 impl ResearchPoolsArgs {
     pub async fn handle(self) -> Result<()> {
-        // Fail fast for known chains without a screener source before loading
-        // Graph credentials or connecting to RPC.
-        uniswap_v3_descriptor(self.chain)?;
+        let chains = normalize_chains(&self.chain)?;
+        for chain in &chains {
+            uniswap_v3_descriptor(*chain)
+                .wrap_err_with(|| format!("screener source not configured for {chain}"))?;
+        }
 
+        let policy = ScreeningPolicy::from_path(&self.policy).wrap_err("screening policy")?;
         let graph = TheGraphConfig::from_env().wrap_err("The Graph configuration")?;
         let client = TheGraphClient::new(graph)?;
-        let chain_name = self.chain;
-        match SupportedChain::from_name(chain_name)? {
-            SupportedChain::Arbitrum(chain) => self.run(chain, &client).await,
-            SupportedChain::Base(chain) => self.run(chain, &client).await,
-            SupportedChain::Bnb(chain) => self.run(chain, &client).await,
-            SupportedChain::Ethereum(chain) => self.run(chain, &client).await,
-            SupportedChain::Polygon(chain) => self.run(chain, &client).await,
-        }
-    }
 
-    async fn run<C: Chain>(self, chain: C, client: &TheGraphClient) -> Result<()> {
-        let provider = chain.clone().http_provider();
-        let request = DiscoveryRequest {
-            chain: self.chain,
-            lookback_hours: self.lookback_hours,
-            limit: usize::try_from(self.limit).wrap_err("limit does not fit usize")?,
+        let limit = usize::try_from(self.limit).wrap_err("limit does not fit usize")?;
+        let multi = chains.len() > 1;
+
+        let mut sources = Vec::with_capacity(chains.len());
+        let mut pools = Vec::new();
+
+        for chain_name in chains {
+            let report = self
+                .discover_one(chain_name, &policy, &client, multi)
+                .await
+                .wrap_err_with(|| format!("pool discovery failed for {chain_name}"))?;
+            sources.extend(report.sources);
+            pools.extend(report.pools);
+        }
+
+        let report = if multi {
+            merge_and_rank_snapshots(sources, pools, limit)?
+        } else {
+            // Single-chain path already applied limit inside discovery.
+            PoolDiscoveryReport { sources, pools }
         };
-        let report = discover_pools_on_chain(request, &chain, &provider, client)
-            .await
-            .wrap_err("pool discovery failed")?;
 
         if self.json {
             print_json(&report)?;
@@ -89,6 +105,58 @@ impl ResearchPoolsArgs {
         }
         Ok(())
     }
+
+    async fn discover_one(
+        &self,
+        chain_name: ChainName,
+        policy: &ScreeningPolicy,
+        client: &TheGraphClient,
+        multi: bool,
+    ) -> Result<PoolDiscoveryReport> {
+        let limit = if multi {
+            None
+        } else {
+            Some(usize::try_from(self.limit).wrap_err("limit does not fit usize")?)
+        };
+        let request = DiscoveryRequest {
+            chain: chain_name,
+            lookback_hours: self.lookback_hours,
+            limit,
+        };
+        match SupportedChain::from_name(chain_name)? {
+            SupportedChain::Arbitrum(chain) => self.run(request, policy, chain, client).await,
+            SupportedChain::Base(chain) => self.run(request, policy, chain, client).await,
+            SupportedChain::Bnb(chain) => self.run(request, policy, chain, client).await,
+            SupportedChain::Ethereum(chain) => self.run(request, policy, chain, client).await,
+            SupportedChain::Polygon(chain) => self.run(request, policy, chain, client).await,
+        }
+    }
+
+    async fn run<C: Chain>(
+        &self,
+        request: DiscoveryRequest,
+        policy: &ScreeningPolicy,
+        chain: C,
+        client: &TheGraphClient,
+    ) -> Result<PoolDiscoveryReport> {
+        let provider = chain.clone().http_provider();
+        discover_pools_on_chain(request, policy, &chain, &provider, client).await
+    }
+}
+
+fn normalize_chains(chains: &[ChainName]) -> Result<Vec<ChainName>> {
+    if chains.is_empty() {
+        eyre::bail!("at least one --chain is required");
+    }
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(chains.len());
+    for chain in chains {
+        if !seen.insert(*chain) {
+            eyre::bail!("duplicate --chain value: {chain}");
+        }
+        out.push(*chain);
+    }
+    Ok(out)
 }
 
 fn print_json(report: &PoolDiscoveryReport) -> Result<()> {
@@ -102,8 +170,17 @@ fn print_table(report: &PoolDiscoveryReport) {
         "CHAIN\tPOOL\tPAIR\tFEE\tTVL_USD\tVOLUME_USD\tFEES_USD\tTXS\tVOL/TVL\tGROSS_APR\tINDEXED_BLOCK"
     );
     for pool in &report.pools {
-        println!("{}", format_table_row(pool, report.source.indexed_block));
+        let indexed = indexed_block_for(&report.sources, pool.key.chain);
+        println!("{}", format_table_row(pool, indexed));
     }
+}
+
+fn indexed_block_for(sources: &[SourceMetadata], chain: ChainName) -> u64 {
+    sources
+        .iter()
+        .find(|s| s.chain == chain)
+        .map(|s| s.indexed_block)
+        .unwrap_or(0)
 }
 
 fn format_table_row(pool: &PoolMarketSnapshot, indexed_block: u64) -> String {
@@ -162,14 +239,15 @@ mod tests {
     fn sample_report() -> PoolDiscoveryReport {
         let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
         PoolDiscoveryReport {
-            source: SourceMetadata {
+            sources: vec![SourceMetadata {
+                chain: ChainName::Base,
                 provider: "the_graph".into(),
                 subgraph_id: "subgraph".into(),
                 deployment: "Qm".into(),
                 indexed_block: 99,
                 indexed_at: created,
                 rpc_head_block: 120,
-            },
+            }],
             pools: vec![PoolMarketSnapshot {
                 key: PoolKey {
                     chain: ChainName::Base,
@@ -223,11 +301,12 @@ mod tests {
     }
 
     #[test]
-    fn json_includes_source_provenance_and_chain() {
+    fn json_includes_sources_provenance_and_chain() {
         let report = sample_report();
         let value = serde_json::to_value(&report).expect("json");
-        assert_eq!(value["source"]["provider"], "the_graph");
-        assert_eq!(value["source"]["indexed_block"], 99);
+        assert_eq!(value["sources"][0]["provider"], "the_graph");
+        assert_eq!(value["sources"][0]["chain"], "base");
+        assert_eq!(value["sources"][0]["indexed_block"], 99);
         assert_eq!(value["pools"][0]["key"]["chain"], "base");
         assert_eq!(value["pools"][0]["metrics"]["gross_fee_apr_percent"], 54.75);
     }
@@ -235,7 +314,10 @@ mod tests {
     #[test]
     fn table_row_contains_pair_and_indexed_block() {
         let report = sample_report();
-        let row = format_table_row(&report.pools[0], report.source.indexed_block);
+        let row = format_table_row(
+            &report.pools[0],
+            indexed_block_for(&report.sources, report.pools[0].key.chain),
+        );
         assert!(row.contains("USDC/WETH"));
         assert!(row.contains("0.30%"));
         assert!(row.contains("99"));
@@ -244,13 +326,13 @@ mod tests {
 
     #[test]
     fn research_pools_parses_with_defaults() {
-        let cli =
-            Cli::try_parse_from(["apogee", "research", "pools", "--chain", "base"]).expect("parse");
+        let cli = Cli::try_parse_from(["apogee", "research", "pools"]).expect("parse");
         match cli.command {
             Commands::Research(ResearchCommands::Pools(args)) => {
-                assert_eq!(args.chain, ChainName::Base);
+                assert_eq!(args.chain, vec![ChainName::Base]);
                 assert_eq!(args.lookback_hours, 24);
                 assert_eq!(args.limit, 50);
+                assert_eq!(args.policy, PathBuf::from(DEFAULT_POLICY_PATH));
                 assert!(!args.json);
             }
             _ => panic!("expected research pools"),
@@ -258,13 +340,17 @@ mod tests {
     }
 
     #[test]
-    fn research_pools_accepts_json_and_ranges() {
+    fn research_pools_accepts_multi_chain_and_policy() {
         let cli = Cli::try_parse_from([
             "apogee",
             "research",
             "pools",
             "--chain",
             "base",
+            "--chain",
+            "ethereum",
+            "--policy",
+            "configs/screening/default.toml",
             "--lookback-hours",
             "12",
             "--limit",
@@ -274,12 +360,19 @@ mod tests {
         .expect("parse");
         match cli.command {
             Commands::Research(ResearchCommands::Pools(args)) => {
+                assert_eq!(args.chain, vec![ChainName::Base, ChainName::Ethereum]);
                 assert_eq!(args.lookback_hours, 12);
                 assert_eq!(args.limit, 10);
                 assert!(args.json);
             }
             _ => panic!("expected research pools"),
         }
+    }
+
+    #[test]
+    fn normalize_chains_rejects_duplicates() {
+        let err = normalize_chains(&[ChainName::Base, ChainName::Base]).expect_err("dup");
+        assert!(format!("{err:#}").contains("duplicate"));
     }
 
     #[test]

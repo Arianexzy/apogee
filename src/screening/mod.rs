@@ -3,14 +3,18 @@
 //! Analytical `f64` fields are for presentation and ranking only; they must not
 //! feed transaction builders.
 
+pub mod filter;
 pub mod metrics;
+pub mod policy;
 pub mod service;
 pub mod types;
 
-pub use metrics::aggregate_pool_hours;
+pub use filter::filter_snapshots;
+pub use metrics::{aggregate_pool_hours, sort_pool_snapshots};
+pub use policy::{DEFAULT_POLICY_PATH, ScreeningPolicy};
 pub use service::{
     DiscoveryRequest, check_subgraph_freshness, discover_pools, discover_pools_on_chain,
-    resolve_rpc_head,
+    merge_and_rank_snapshots, resolve_rpc_head,
 };
 pub use types::{
     DexProtocol, PoolDiscoveryReport, PoolKey, PoolMarketSnapshot, PoolWindowMetrics,

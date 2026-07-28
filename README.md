@@ -1,12 +1,12 @@
 # Apogee
 
-Apogee is a Rust CLI for inspecting Uniswap V3 pools, managing concentrated-liquidity NFT positions, liquidating inventory through the OKX DEX API, running automated position strategies, and (read-only) discovering Base Uniswap V3 pools via The Graph. Supported networks for positions and swaps: Ethereum mainnet, Base, Arbitrum, Polygon, and BNB Chain.
+Apogee is a Rust CLI for inspecting Uniswap V3 pools, managing concentrated-liquidity NFT positions, liquidating inventory through the OKX DEX API, running automated position strategies, and (read-only) discovering Uniswap V3 pools via The Graph on Base, Ethereum, Arbitrum, and BNB. Supported networks for positions and swaps: Ethereum mainnet, Base, Arbitrum, Polygon, and BNB Chain.
 
 > Apogee submits irreversible on-chain transactions for position, swap, and strategy commands. Verify chain, pool, token, amount, and slippage settings with a small wallet before using meaningful capital. Pool discovery is read-only and does not submit transactions.
 
 ## Capabilities
 
-- Discover and rank Uniswap V3 pools on Base from indexed Subgraph data (read-only research).
+- Discover and rank Uniswap V3 pools on Base, Ethereum, Arbitrum, and BNB from indexed Subgraph data (read-only research, TOML policy filters).
 - Inspect pool price, fee tier, liquidity, and tick spacing.
 - Open, collect, close, and burn Uniswap V3 positions.
 - Estimate uncollected fees and pre-trade downside risk.
@@ -57,11 +57,16 @@ Pool discovery (`research pools`) additionally requires:
 ```text
 THE_GRAPH_API_KEY=
 THE_GRAPH_GATEWAY_URL=https://gateway.thegraph.com/api/subgraphs/id/
-# Optional override of the compiled Base Uniswap V3 subgraph id
+# Optional overrides of compiled Uniswap V3 subgraph ids
 BASE_UNISWAP_V3_SUBGRAPH_ID=
+ETHEREUM_UNISWAP_V3_SUBGRAPH_ID=
+ARBITRUM_UNISWAP_V3_SUBGRAPH_ID=
+BNB_UNISWAP_V3_SUBGRAPH_ID=
 ```
 
 The API key is sent only as `Authorization: Bearer …`. Do not embed it in the gateway URL.
+
+Junk-filter thresholds live in a TOML policy file (default `configs/screening/default.toml`), not CLI flags. Pass `--policy /absolute/path.toml` when the binary is not run from the repo root.
 
 Never commit `.env`, keystore files, private keys, or API credentials.
 
@@ -84,9 +89,10 @@ apogee risk \
   --stop-price 0.03 \
   --upper-price 0.07
 
-# Rank Base Uniswap V3 pools (read-only; needs Base RPC + The Graph API key)
+# Rank Uniswap V3 pools (read-only; needs RPC per chain + The Graph API key)
 apogee research pools --chain base
-apogee research pools --chain base --lookback-hours 24 --limit 20 --json
+apogee research pools --chain ethereum --chain arbitrum --limit 20
+apogee research pools --chain base --policy configs/screening/default.toml --json
 ```
 
 ### Pool discovery (research)
@@ -94,36 +100,42 @@ apogee research pools --chain base --lookback-hours 24 --limit 20 --json
 `research pools` is a **read-only** market screen over Uniswap V3 hourly Subgraph data. It does not open positions, recommend trades, or load a wallet.
 
 ```bash
+apogee research pools                          # default chain: base
 apogee research pools --chain base
-apogee research pools --chain base --lookback-hours 24 --limit 20
+apogee research pools --chain ethereum --chain arbitrum --chain bnb
 apogee research pools --chain base --lookback-hours 24 --limit 20 --json
+apogee research pools --policy configs/screening/default.toml
 ```
 
-Defaults: `--lookback-hours 24`, `--limit 50`. Valid ranges: lookback `1–168`, limit `1–500` (rejected at parse time).
+Defaults: `--chain base`, `--lookback-hours 24`, `--limit 50`, `--policy configs/screening/default.toml`. Valid ranges: lookback `1–168`, limit `1–500` (rejected at parse time). Duplicate `--chain` values are rejected.
 
-**Requirements:** HTTP RPC for the selected chain (e.g. `BASE_HTTP_RPC_URL`) and `THE_GRAPH_API_KEY`. No wallet or OKX credentials.
+**Requirements:** HTTP RPC for each selected chain and `THE_GRAPH_API_KEY`. No wallet or OKX credentials. Polygon is not a research source (positions only).
+
+**Screening policy (TOML):** hard filters run after aggregation and before the display limit: min TVL, min window volume, min pair age, min transaction count, optional min volume/TVL ratio. Non-positive TVL is always dropped. Volume/tx floors are **window totals** for the chosen lookback — retune the policy when changing `--lookback-hours`. Edit the file rather than adding CLI threshold flags.
 
 **Metrics (ranking only, not investment advice):**
 
 - `GROSS_APR` / `gross_fee_apr_percent` — fee over latest TVL, annualized for the lookback (`× (24 / lookback_hours) × 365 × 100`). This is a crude fee/TVL screen. It is **not** expected LP return: it excludes impermanent loss, LVR, concentrated range, gas, slippage, and taxes. There is no guarantee of profitability.
 - `VOL/TVL` — window volume divided by latest TVL (`N/A` when TVL is not positive).
-- Sort order: gross APR descending (pools without APR last), then fees USD descending, then pool address ascending.
+- Sort order: gross APR descending (pools without APR last), then fees USD descending, then full pool key (chain, protocol, address).
+
+**Multi-chain:** one invocation can screen several chains. Each chain is discovered independently (RPC head + Subgraph freshness + hourly fetch + policy filter). Survivors are merged, sorted once, then limited globally. Failure on any selected chain fails the whole run.
 
 **Indexed query window:** the lookback is built from the Subgraph’s indexed block timestamp: the current partial hour plus the preceding complete hours. It is an indexed hourly window, not a second-precise rolling wall-clock interval.
 
-**Subgraph freshness:** Apogee validates the RPC chain ID, reads the RPC head, and compares it to the Subgraph indexed block. If the Subgraph is ahead of the RPC, or the RPC is more than **300** Base blocks ahead of the Subgraph, discovery fails. There is no fallback to stale index data.
+**Subgraph freshness:** Apogee validates the RPC chain ID, reads the RPC head, and compares it to the Subgraph indexed block. Max lag is **per chain** (in chain blocks). There is no fallback to stale index data.
 
-**Base-first:** operational support is **Base Uniswap V3** only. Other `--chain` values may still be accepted by the CLI for positions, but research fails with a clear screener-source-not-configured error until a verified Subgraph descriptor is registered (default id, max lag, env override, and tests—public snapshot types stay unchanged).
+**Supported research chains:** Base, Ethereum, Arbitrum, BNB. Subgraph ids are compiled defaults with optional env overrides (see Configuration).
 
 **Illustrative table output** (fabricated; not live market data):
 
 ```text
 CHAIN   POOL                                          PAIR       FEE     TVL_USD    VOLUME_USD  FEES_USD  TXS  VOL/TVL   GROSS_APR   INDEXED_BLOCK
 base    0x00000000000000000000000000000000000000A1   USDC/WETH   0.30%   1500000.00 25000.00    75.00     42   0.0167    18.2500     20000000
-base    0x00000000000000000000000000000000000000B2   VOL/USDC    1.00%   80000.00   12000.00    120.00    90   0.1500    547.5000    20000000
+ethereum 0x00000000000000000000000000000000000000B2  WETH/USDC   0.05%   8000000.00 120000.00   120.00    90   0.0150    5.4750      19000000
 ```
 
-With `--json`, stdout is a pretty-printed `PoolDiscoveryReport` including `source` provenance (`provider`, `subgraph_id`, `deployment`, `indexed_block`, `indexed_at`, `rpc_head_block`) and the ranked `pools` array.
+With `--json`, stdout is a pretty-printed `PoolDiscoveryReport` with a `sources` array (one entry per chain: `chain`, `provider`, `subgraph_id`, `deployment`, `indexed_block`, `indexed_at`, `rpc_head_block`) and the ranked `pools` array. This replaces the older singular `source` field.
 
 Cross-check a row against live RPC state:
 

@@ -1,13 +1,13 @@
 //! Uniswap V3 Subgraph adapter for pool discovery.
 //!
 //! Responsibilities:
-//! - resolve a chain-specific Subgraph descriptor (Base in v1)
+//! - resolve a chain-specific Subgraph descriptor (Base, Ethereum, Arbitrum, BNB)
 //! - compute the indexed hourly lookback window from Subgraph time
 //! - paginate block-pinned `poolHourDatas` queries
 //! - normalize wire responses into [`PoolHourRecord`] values for aggregation
 //!
-//! This module does **not** apply strategy filters (reference pairs, min TVL,
-//! security checks) or compute fee APR — those belong to later screening stages.
+//! This module does **not** apply screening policy filters or compute fee APR —
+//! those belong to [`crate::screening`].
 
 mod descriptor;
 mod fetch;

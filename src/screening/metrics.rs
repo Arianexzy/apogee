@@ -277,7 +277,7 @@ fn gross_fee_apr_percent(fees_usd: f64, tvl_usd: f64, lookback_hours: u32) -> Re
 }
 
 /// Deterministic leaderboard ordering (see module docs).
-fn sort_pool_snapshots(pools: &mut [PoolMarketSnapshot]) {
+pub fn sort_pool_snapshots(pools: &mut [PoolMarketSnapshot]) {
     pools.sort_by(|a, b| {
         let a_apr = a.metrics.gross_fee_apr_percent;
         let b_apr = b.metrics.gross_fee_apr_percent;

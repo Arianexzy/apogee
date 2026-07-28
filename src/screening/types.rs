@@ -61,6 +61,8 @@ pub struct PoolMarketSnapshot {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct SourceMetadata {
+    /// Chain this Subgraph / RPC head pair describes.
+    pub chain: ChainName,
     pub provider: String,
     pub subgraph_id: String,
     pub deployment: String,
@@ -71,7 +73,8 @@ pub struct SourceMetadata {
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PoolDiscoveryReport {
-    pub source: SourceMetadata,
+    /// One entry per chain that completed discovery (single-chain: length 1).
+    pub sources: Vec<SourceMetadata>,
     pub pools: Vec<PoolMarketSnapshot>,
 }
 

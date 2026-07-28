@@ -22,20 +22,49 @@ pub const INITIAL_BACKOFF: Duration = Duration::from_millis(200);
 /// Maximum characters of untrusted response text embedded in error messages.
 pub const ERROR_BODY_CHARS: usize = 1_000;
 
-// --- Base Uniswap V3 source registry ---------------------------------------
+// --- Uniswap V3 source registry (per chain) --------------------------------
+//
+// Max index lag is in **chain blocks**. Rough wall-clock targets are on the
+// order of tens of minutes; prefer slightly loose limits over false failures.
 
 /// Default Base Uniswap V3 Subgraph id on The Graph Network.
-///
-/// Override at runtime with [`BASE_SUBGRAPH_ID_ENV`] without recompiling.
 pub const DEFAULT_BASE_UNISWAP_V3_SUBGRAPH_ID: &str =
     "43Hwfi3dJSoGpyas9VwNoDAv55yjgGrPpNSmbQZArzMG";
 
-/// Maximum allowed distance (in Base blocks) between the RPC head and the
-/// Subgraph indexed block before discovery rejects the source as stale.
+/// Maximum allowed Base blocks between RPC head and Subgraph indexed block.
 pub const BASE_MAX_INDEX_LAG_BLOCKS: u64 = 300;
 
-/// Environment variable that optionally overrides [`DEFAULT_BASE_UNISWAP_V3_SUBGRAPH_ID`].
+/// Environment variable that optionally overrides the Base Subgraph id.
 pub const BASE_SUBGRAPH_ID_ENV: &str = "BASE_UNISWAP_V3_SUBGRAPH_ID";
+
+/// Default Ethereum mainnet Uniswap V3 Subgraph id (Uniswap docs / Graph Network).
+pub const DEFAULT_ETHEREUM_UNISWAP_V3_SUBGRAPH_ID: &str =
+    "5zvR82QoaXYFyDEKLZ9t6v9adgnptxYpKpSbxtgVENFV";
+
+/// ~20 minutes at ~12s blocks; slightly loose for public RPC lag.
+pub const ETHEREUM_MAX_INDEX_LAG_BLOCKS: u64 = 100;
+
+/// Environment variable that optionally overrides the Ethereum Subgraph id.
+pub const ETHEREUM_SUBGRAPH_ID_ENV: &str = "ETHEREUM_UNISWAP_V3_SUBGRAPH_ID";
+
+/// Default Arbitrum Uniswap V3 Subgraph id on The Graph Network.
+pub const DEFAULT_ARBITRUM_UNISWAP_V3_SUBGRAPH_ID: &str =
+    "FbCGRftH4a3yZugY7TnbYgPJVEv2LvMT6oF1fxPe9aJM";
+
+/// ~12–15 minutes at ~0.25s Arbitrum blocks.
+pub const ARBITRUM_MAX_INDEX_LAG_BLOCKS: u64 = 3_000;
+
+/// Environment variable that optionally overrides the Arbitrum Subgraph id.
+pub const ARBITRUM_SUBGRAPH_ID_ENV: &str = "ARBITRUM_UNISWAP_V3_SUBGRAPH_ID";
+
+/// Default BNB Chain Uniswap V3 Subgraph id (community deployment on The Graph).
+pub const DEFAULT_BNB_UNISWAP_V3_SUBGRAPH_ID: &str = "2uChMXCXdR5Dp97MLTXxN9ZicRvKxQR5qsYyVoV2ge7M";
+
+/// ~15 minutes at ~3s BNB blocks.
+pub const BNB_MAX_INDEX_LAG_BLOCKS: u64 = 300;
+
+/// Environment variable that optionally overrides the BNB Subgraph id.
+pub const BNB_SUBGRAPH_ID_ENV: &str = "BNB_UNISWAP_V3_SUBGRAPH_ID";
 
 // --- Uniswap V3 hourly pagination ------------------------------------------
 

@@ -1,0 +1,22 @@
+# Apogee Uniswap V3 research screening policy.
+#
+# Thresholds are absolute totals for the CLI lookback window (default 24h).
+# If you change --lookback-hours, retune volume and transaction floors.
+#
+# Override path: apogee research pools --policy /path/to/policy.toml
+
+[filters]
+# Minimum latest-window TVL (USD).
+min_tvl_usd = 50000.0
+
+# Minimum sum of hourly volume over the lookback window (USD).
+min_volume_usd = 10000.0
+
+# Minimum pool age in hours (indexed tip minus pool createdAtTimestamp).
+min_pair_age_hours = 24.0
+
+# Minimum sum of hourly transaction counts over the lookback window.
+min_transaction_count = 25
+
+# Optional: uncomment to require minimum volume/TVL turnover.
+# min_volume_tvl_ratio = 0.05
