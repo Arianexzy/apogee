@@ -11,20 +11,35 @@
 //!
 //! ## Sort order
 //!
-//! 1. Snapshots with a defined APR before those without
-//! 2. Gross fee APR descending
-//! 3. Fees USD descending
-//! 4. Full [`PoolKey`] ascending (chain, protocol, address)
+//! Controlled by [`PoolSortBy`]. Primary metric is always descending (highest
+//! first). Optional metrics sort defined values before `None`. Full [`PoolKey`]
+//! ascending is the final tie-break.
 
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
+use clap::ValueEnum;
 use eyre::{Context, Result};
 
 use crate::{
     api::the_graph::{PoolHourRecord, constants::SECONDS_PER_HOUR},
     screening::types::{PoolKey, PoolMarketSnapshot, PoolWindowMetrics},
 };
+
+/// Primary ranking key for pool leaderboards (CLI `--sort-by`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
+pub enum PoolSortBy {
+    /// Gross fee APR percent (annualized fees/TVL). Default.
+    #[default]
+    Apr,
+    /// Window volume USD.
+    Volume,
+    /// Window fees_usd / tvl_usd.
+    #[value(name = "fees-tvl")]
+    FeesTvl,
+    /// Latest TVL USD.
+    Tvl,
+}
 
 /// Aggregate hourly rows into market snapshots for one indexed lookback window.
 ///
@@ -77,7 +92,7 @@ pub fn aggregate_pool_hours(
         )?);
     }
 
-    sort_pool_snapshots(&mut snapshots);
+    sort_pool_snapshots(&mut snapshots, PoolSortBy::Apr);
     Ok(snapshots)
 }
 
@@ -294,25 +309,34 @@ fn gross_fee_apr_percent(fees_usd: f64, tvl_usd: f64, lookback_hours: u32) -> Re
     Ok(Some(apr))
 }
 
-/// Deterministic leaderboard ordering (see module docs).
-pub fn sort_pool_snapshots(pools: &mut [PoolMarketSnapshot]) {
+/// Deterministic leaderboard ordering for `sort_by` (see module docs).
+pub fn sort_pool_snapshots(pools: &mut [PoolMarketSnapshot], sort_by: PoolSortBy) {
     pools.sort_by(|a, b| {
-        let a_apr = a.metrics.gross_fee_apr_percent;
-        let b_apr = b.metrics.gross_fee_apr_percent;
-        match (a_apr, b_apr) {
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (Some(a_v), Some(b_v)) => b_v
-                .total_cmp(&a_v)
-                .then_with(|| b.metrics.fees_usd.total_cmp(&a.metrics.fees_usd))
-                .then_with(|| a.key.cmp(&b.key)),
-            (None, None) => b
-                .metrics
-                .fees_usd
-                .total_cmp(&a.metrics.fees_usd)
-                .then_with(|| a.key.cmp(&b.key)),
-        }
+        let primary = match sort_by {
+            PoolSortBy::Apr => cmp_optional_f64_desc(
+                a.metrics.gross_fee_apr_percent,
+                b.metrics.gross_fee_apr_percent,
+            )
+            .then_with(|| b.metrics.fees_usd.total_cmp(&a.metrics.fees_usd)),
+            PoolSortBy::Volume => b.metrics.volume_usd.total_cmp(&a.metrics.volume_usd),
+            PoolSortBy::FeesTvl => {
+                cmp_optional_f64_desc(a.metrics.fees_tvl_ratio, b.metrics.fees_tvl_ratio)
+                    .then_with(|| b.metrics.fees_usd.total_cmp(&a.metrics.fees_usd))
+            }
+            PoolSortBy::Tvl => b.metrics.tvl_usd.total_cmp(&a.metrics.tvl_usd),
+        };
+        primary.then_with(|| a.key.cmp(&b.key))
     });
+}
+
+/// Defined values first, then higher values first; both `None` equal.
+fn cmp_optional_f64_desc(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
+    match (a, b) {
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (Some(a_v), Some(b_v)) => b_v.total_cmp(&a_v),
+        (None, None) => std::cmp::Ordering::Equal,
+    }
 }
 
 fn unix_to_utc(seconds: i64, field: &str) -> Result<DateTime<Utc>> {
@@ -541,6 +565,50 @@ mod tests {
         assert_eq!(addrs[3], low.address);
         assert_eq!(addrs[4], zero_tvl.address);
         assert!(out[4].metrics.gross_fee_apr_percent.is_none());
+    }
+
+    #[test]
+    fn sort_by_volume_descending() {
+        let a = pool_key(address!("0x0000000000000000000000000000000000000001"));
+        let b = pool_key(address!("0x0000000000000000000000000000000000000002"));
+        let (start, end) = window_bounds(TIP, 1);
+        let rows = [
+            hour(a, end, 1_000.0, 10.0, 1.0, 0, 0),
+            hour(b, end, 1_000.0, 100.0, 1.0, 0, 0),
+        ];
+        let mut out = aggregate_pool_hours(&rows, start, end, 1).expect("agg");
+        sort_pool_snapshots(&mut out, PoolSortBy::Volume);
+        assert_eq!(out[0].key.address, b.address);
+        assert_eq!(out[1].key.address, a.address);
+    }
+
+    #[test]
+    fn sort_by_tvl_descending() {
+        let a = pool_key(address!("0x0000000000000000000000000000000000000001"));
+        let b = pool_key(address!("0x0000000000000000000000000000000000000002"));
+        let (start, end) = window_bounds(TIP, 1);
+        let rows = [
+            hour(a, end, 100.0, 50.0, 1.0, 0, 0),
+            hour(b, end, 9_000.0, 50.0, 1.0, 0, 0),
+        ];
+        let mut out = aggregate_pool_hours(&rows, start, end, 1).expect("agg");
+        sort_pool_snapshots(&mut out, PoolSortBy::Tvl);
+        assert_eq!(out[0].key.address, b.address);
+    }
+
+    #[test]
+    fn sort_by_fees_tvl_descending() {
+        let a = pool_key(address!("0x0000000000000000000000000000000000000001"));
+        let b = pool_key(address!("0x0000000000000000000000000000000000000002"));
+        let (start, end) = window_bounds(TIP, 1);
+        // a: fees/tvl = 1/1000, b: 50/1000
+        let rows = [
+            hour(a, end, 1_000.0, 0.0, 1.0, 0, 0),
+            hour(b, end, 1_000.0, 0.0, 50.0, 0, 0),
+        ];
+        let mut out = aggregate_pool_hours(&rows, start, end, 1).expect("agg");
+        sort_pool_snapshots(&mut out, PoolSortBy::FeesTvl);
+        assert_eq!(out[0].key.address, b.address);
     }
 
     #[test]

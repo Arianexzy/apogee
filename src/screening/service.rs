@@ -46,6 +46,8 @@ pub struct DiscoveryRequest {
     pub lookback_hours: u32,
     /// Maximum pools after ranking. `None` returns all policy survivors (multi-chain).
     pub limit: Option<usize>,
+    /// Ranking metric (highest first).
+    pub sort_by: crate::screening::PoolSortBy,
 }
 
 /// Discover pools after validating the RPC endpoint and reading its head block.
@@ -137,8 +139,9 @@ pub fn merge_and_rank_snapshots(
     sources: Vec<SourceMetadata>,
     pools: Vec<PoolMarketSnapshot>,
     limit: usize,
+    sort_by: crate::screening::PoolSortBy,
 ) -> Result<PoolDiscoveryReport> {
-    merge_and_rank_snapshots_with_errors(sources, pools, limit, Vec::new())
+    merge_and_rank_snapshots_with_errors(sources, pools, limit, Vec::new(), sort_by)
 }
 
 /// Like [`merge_and_rank_snapshots`], attaching per-chain discovery failures.
@@ -147,6 +150,7 @@ pub fn merge_and_rank_snapshots_with_errors(
     mut pools: Vec<PoolMarketSnapshot>,
     limit: usize,
     errors: Vec<crate::screening::ChainDiscoveryError>,
+    sort_by: crate::screening::PoolSortBy,
 ) -> Result<PoolDiscoveryReport> {
     if limit == 0 {
         eyre::bail!("limit must be >= 1");
@@ -154,7 +158,7 @@ pub fn merge_and_rank_snapshots_with_errors(
     if sources.is_empty() && !pools.is_empty() {
         eyre::bail!("sources must not be empty when pools are present");
     }
-    sort_pool_snapshots(&mut pools);
+    sort_pool_snapshots(&mut pools, sort_by);
     let pools = apply_discovery_limit(pools, limit)?;
     Ok(PoolDiscoveryReport {
         sources,
@@ -203,7 +207,7 @@ where
 
     let source = build_source_metadata(&descriptor, &meta, rpc_head_block)?;
     let mut pools = filter_snapshots(policy, &pools, source.indexed_at);
-    sort_pool_snapshots(&mut pools);
+    sort_pool_snapshots(&mut pools, request.sort_by);
     let pools = match request.limit {
         Some(limit) => apply_discovery_limit(pools, limit)?,
         None => pools,
@@ -397,6 +401,7 @@ mod tests {
                 chain: ChainName::Base,
                 lookback_hours: 0,
                 limit: Some(10),
+                sort_by: crate::screening::PoolSortBy::Apr,
             })
             .is_err()
         );
@@ -405,6 +410,7 @@ mod tests {
                 chain: ChainName::Base,
                 lookback_hours: 24,
                 limit: Some(0),
+                sort_by: crate::screening::PoolSortBy::Apr,
             })
             .is_err()
         );
@@ -416,6 +422,7 @@ mod tests {
             chain: ChainName::Base,
             lookback_hours: 1,
             limit: Some(50),
+            sort_by: crate::screening::PoolSortBy::Apr,
         };
         let indexed = 1_000_u64;
         let rpc_head = indexed + 50;
@@ -453,6 +460,7 @@ mod tests {
             chain: ChainName::Base,
             lookback_hours: 1,
             limit: Some(1),
+            sort_by: crate::screening::PoolSortBy::Apr,
         };
         let key_low = PoolKey {
             chain: ChainName::Base,
@@ -490,6 +498,7 @@ mod tests {
             chain: ChainName::Base,
             lookback_hours: 1,
             limit: Some(1),
+            sort_by: crate::screening::PoolSortBy::Apr,
         };
         let key_junk = PoolKey {
             chain: ChainName::Base,
@@ -542,6 +551,7 @@ mod tests {
             chain: ChainName::Base,
             lookback_hours: 1,
             limit: Some(10),
+            sort_by: crate::screening::PoolSortBy::Apr,
         };
         let indexed = 1_000_u64;
         let rpc_head = indexed + MAX_LAG + 1;
@@ -574,6 +584,7 @@ mod tests {
             chain: ChainName::Polygon,
             lookback_hours: 1,
             limit: Some(10),
+            sort_by: crate::screening::PoolSortBy::Apr,
         };
         let mut meta_called = false;
         let policy = loose_policy();
@@ -642,6 +653,7 @@ mod tests {
             ],
             pools,
             10,
+            crate::screening::PoolSortBy::Apr,
         )
         .expect("merge");
         assert_eq!(report.pools[0].key.chain, ChainName::Ethereum);
@@ -678,6 +690,7 @@ mod tests {
                 chain: ChainName::Bnb,
                 message: "no allocations".into(),
             }],
+            crate::screening::PoolSortBy::Apr,
         )
         .expect("merge");
         assert_eq!(report.pools.len(), 1);

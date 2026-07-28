@@ -107,7 +107,10 @@ apogee screener                                          # all defaults from pol
 apogee screener --policy configs/screening/default.toml  # same, explicit path
 apogee screener --chain ethereum --chain arbitrum        # override chains only
 apogee screener --limit 20 --lookback-hours 12 --json    # override run knobs
+apogee screener --sort-by volume                         # rank by window volume (default: apr)
 ```
+
+`--sort-by` values: `apr` (default), `volume`, `fees-tvl`, `tvl` (always highest first).
 
 Default policy path: `configs/screening/default.toml` (relative to cwd; use an absolute `--policy` path if the binary is not run from the repo). That file’s header lists every screener-capable chain and the **exact lowercase spelling** to use. Shipped defaults include `lookback_hours = 24`, `limit = 500`, plus filter thresholds. Valid ranges: lookback `1–168`, limit `1–500`. Duplicate chains are rejected. Any `--chain` **replaces** the policy chain list for that run (does not append).
 

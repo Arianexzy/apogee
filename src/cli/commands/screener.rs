@@ -11,7 +11,7 @@ use crate::{
     config::the_graph::TheGraphConfig,
     screening::{
         ChainDiscoveryError, DEFAULT_POLICY_PATH, DiscoveryRequest, EffectiveRun,
-        PoolDiscoveryReport, PoolMarketSnapshot, ScreeningPolicy, SourceMetadata,
+        PoolDiscoveryReport, PoolMarketSnapshot, PoolSortBy, ScreeningPolicy, SourceMetadata,
         discover_pools_on_chain, merge_and_rank_snapshots_with_errors, resolve_effective_run,
     },
 };
@@ -52,6 +52,11 @@ pub struct ScreenerArgs {
     /// Emit the full PoolDiscoveryReport as pretty JSON on stdout.
     #[arg(long, default_value_t = false)]
     json: bool,
+
+    /// Rank pools by this metric (highest first). Default: apr.
+    /// Possible values: apr, volume, fees-tvl, tvl.
+    #[arg(long, value_enum, default_value_t = PoolSortBy::Apr)]
+    sort_by: PoolSortBy,
 }
 
 impl ScreenerArgs {
@@ -80,7 +85,8 @@ impl ScreenerArgs {
         let mut errors: Vec<ChainDiscoveryError> = Vec::new();
 
         for &chain_name in &run.chains {
-            let result = Self::discover_one(chain_name, &policy, &run, &client, multi).await;
+            let result =
+                Self::discover_one(chain_name, &policy, &run, &client, multi, self.sort_by).await;
             accumulate_chain_result(
                 multi,
                 chain_name,
@@ -93,7 +99,8 @@ impl ScreenerArgs {
 
         ensure_any_sources(&sources, &errors)?;
 
-        let report = merge_and_rank_snapshots_with_errors(sources, pools, limit, errors)?;
+        let report =
+            merge_and_rank_snapshots_with_errors(sources, pools, limit, errors, self.sort_by)?;
 
         if self.json {
             print_json(&report)?;
@@ -115,6 +122,7 @@ impl ScreenerArgs {
         run: &EffectiveRun,
         client: &TheGraphClient,
         multi: bool,
+        sort_by: PoolSortBy,
     ) -> Result<PoolDiscoveryReport> {
         let limit = if multi {
             None
@@ -125,6 +133,7 @@ impl ScreenerArgs {
             chain: chain_name,
             lookback_hours: run.lookback_hours,
             limit,
+            sort_by,
         };
         match SupportedChain::from_name(chain_name)? {
             SupportedChain::Arbitrum(chain) => Self::run(request, policy, chain, client).await,
@@ -393,9 +402,27 @@ mod tests {
                 assert!(args.limit.is_none());
                 assert_eq!(args.policy, PathBuf::from(DEFAULT_POLICY_PATH));
                 assert!(!args.json);
+                assert_eq!(args.sort_by, PoolSortBy::Apr);
             }
             _ => panic!("expected screener"),
         }
+    }
+
+    #[test]
+    fn screener_parses_sort_by_variants() {
+        for (flag, expected) in [
+            ("apr", PoolSortBy::Apr),
+            ("volume", PoolSortBy::Volume),
+            ("fees-tvl", PoolSortBy::FeesTvl),
+            ("tvl", PoolSortBy::Tvl),
+        ] {
+            let cli = Cli::try_parse_from(["apogee", "screener", "--sort-by", flag]).expect(flag);
+            match cli.command {
+                Commands::Screener(args) => assert_eq!(args.sort_by, expected),
+                _ => panic!("expected screener"),
+            }
+        }
+        assert!(Cli::try_parse_from(["apogee", "screener", "--sort-by", "nope"]).is_err());
     }
 
     #[test]

@@ -10,7 +10,7 @@ pub mod service;
 pub mod types;
 
 pub use filter::filter_snapshots;
-pub use metrics::{aggregate_pool_hours, sort_pool_snapshots};
+pub use metrics::{PoolSortBy, aggregate_pool_hours, sort_pool_snapshots};
 pub use policy::{
     DEFAULT_POLICY_PATH, EffectiveRun, RESEARCH_CHAIN_SPELLINGS, ScreeningPolicy,
     resolve_effective_run,
