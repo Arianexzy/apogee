@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ideation: Apogee open directions</title>
+<style>
+  :root {
+    --bg: #f7f6f2;
+    --surface: #ffffff;
+    --ink: #1a1c1a;
+    --muted: #5c635c;
+    --line: #d8dcd4;
+    --accent: #0f6b4c;
+    --accent-soft: #e3f2eb;
+    --accent-text: #0a4d37;
+    --warn-soft: #f8efe3;
+    --warn-text: #7a4a12;
+    --info-soft: #e8eef7;
+    --info-text: #1e3a5f;
+    --chip: #eef1ea;
+    --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    --sans: "IBM Plex Sans", "Segoe UI", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: var(--sans);
+    font-size: 15.5px;
+    line-height: 1.55;
+  }
+  .page {
+    max-width: 920px;
+    margin: 0 auto;
+    padding: 2rem 1.25rem 4rem;
+  }
+  header.doc-header {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1.5rem 1.5rem 1.25rem;
+    margin-bottom: 1.5rem;
+  }
+  .eyebrow {
+    font-size: 0.72rem;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--accent-text);
+    font-weight: 600;
+    margin: 0 0 0.35rem;
+  }
+  h1 {
+    font-size: 1.65rem;
+    line-height: 1.25;
+    margin: 0 0 0.75rem;
+    font-weight: 650;
+  }
+  .meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.45rem;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .meta li, .chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    background: var(--chip);
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    padding: 0.2rem 0.65rem;
+    font-size: 0.82rem;
+    color: var(--ink);
+  }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 0.6rem;
+    margin: 1.25rem 0 0;
+  }
+  @media (max-width: 640px) {
+    .stats { grid-template-columns: repeat(2, 1fr); }
+  }
+  .stat {
+    background: var(--accent-soft);
+    border-radius: 10px;
+    padding: 0.7rem 0.8rem;
+  }
+  .stat .n {
+    display: block;
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: var(--accent-text);
+  }
+  .stat .l {
+    font-size: 0.78rem;
+    color: var(--accent-text);
+  }
+  section {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1.25rem 1.4rem 1.4rem;
+    margin-bottom: 1.1rem;
+  }
+  section h2 {
+    margin: 0 0 0.85rem;
+    font-size: 1.15rem;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 0.45rem;
+  }
+  p { max-width: 70ch; margin: 0 0 0.75rem; }
+  ul, ol { max-width: 70ch; margin: 0 0 0.75rem; padding-left: 1.2rem; }
+  li { margin-bottom: 0.3rem; }
+  strong { color: inherit; font-weight: 650; }
+  code {
+    font-family: var(--mono);
+    font-size: 0.88em;
+    background: var(--chip);
+    padding: 0.08em 0.32em;
+    border-radius: 4px;
+  }
+  .jump {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin: 0 0 1rem;
+    padding: 0;
+    list-style: none;
+    max-width: none;
+  }
+  .jump a {
+    text-decoration: none;
+    color: var(--accent-text);
+    background: var(--accent-soft);
+    border: 1px solid #c5ddd1;
+    border-radius: 999px;
+    padding: 0.25rem 0.7rem;
+    font-size: 0.82rem;
+  }
+  .jump a:hover { text-decoration: underline; }
+  article.idea {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 1rem 1.1rem 1.15rem;
+    margin: 0 0 1rem;
+    background: #fbfcf9;
+  }
+  article.idea h3 {
+    margin: 0 0 0.55rem;
+    font-size: 1.08rem;
+  }
+  .id-chip {
+    display: inline-block;
+    background: var(--info-soft);
+    color: var(--info-text);
+    border: 1px solid #c8d5e8;
+    border-radius: 999px;
+    padding: 0.1rem 0.55rem;
+    font-size: 0.78rem;
+    font-weight: 650;
+    margin-right: 0.35rem;
+    font-family: var(--mono);
+  }
+  dl.fields {
+    display: grid;
+    grid-template-columns: 7.5rem 1fr;
+    gap: 0.35rem 0.75rem;
+    margin: 0.75rem 0 0;
+    max-width: none;
+  }
+  dl.fields dt {
+    font-size: 0.72rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--muted);
+    font-weight: 650;
+    padding-top: 0.15rem;
+  }
+  dl.fields dd {
+    margin: 0;
+    max-width: 70ch;
+  }
+  .metric-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    margin-top: 0.85rem;
+  }
+  .metric-row .chip.conf-high { background: var(--accent-soft); color: var(--accent-text); border-color: #c5ddd1; }
+  .metric-row .chip.conf-med { background: var(--warn-soft); color: var(--warn-text); border-color: #e8d5b8; }
+  .diagram {
+    margin: 0.85rem 0 0.4rem;
+    padding: 0.75rem;
+    background: #f0f3ec;
+    border-radius: 10px;
+    overflow-x: auto;
+  }
+  .diagram-caption {
+    font-size: 0.82rem;
+    color: var(--muted);
+    margin: 0.35rem 0 0;
+    max-width: 70ch;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.92rem;
+    margin-top: 0.4rem;
+  }
+  th, td {
+    text-align: left;
+    vertical-align: top;
+    padding: 0.55rem 0.5rem;
+    border-bottom: 1px solid var(--line);
+  }
+  th {
+    font-size: 0.75rem;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+  footer.composition-signal {
+    margin-top: 1.5rem;
+    font-size: 0.8rem;
+    color: var(--muted);
+    text-align: center;
+  }
+  a { color: var(--accent-text); }
+</style>
+</head>
+<body>
+<div class="page">
+  <header class="doc-header">
+    <p class="eyebrow">Ideation · surprise-me</p>
+    <h1>Apogee open directions</h1>
+    <ul class="meta">
+      <li><strong>Date</strong>&nbsp;<time datetime="2026-07-27">2026-07-27</time></li>
+      <li><strong>Topic</strong>&nbsp;open-ideation</li>
+      <li><strong>Mode</strong>&nbsp;repo-grounded</li>
+      <li><strong>Focus</strong>&nbsp;surprise-me (agent-chosen)</li>
+    </ul>
+    <div class="stats">
+      <div class="stat"><span class="n">~48</span><span class="l">raw candidates</span></div>
+      <div class="stat"><span class="n">7</span><span class="l">survivors</span></div>
+      <div class="stat"><span class="n">13+</span><span class="l">themes cut</span></div>
+      <div class="stat"><span class="n">screener</span><span class="l">active branch signal</span></div>
+    </div>
+  </header>
+
+  <section id="grounding-context">
+    <h2>Grounding Context</h2>
+    <p><strong>Codebase context.</strong> Apogee is a Rust CLI for multi-chain Uniswap V3 LP ops: pool inspect, NFT open/collect/close/burn, OKX swaps, long-lived position strategies, and Fly one-shot deploys. Branch <code>screener</code> adds read-only Base pool discovery via The Graph: GraphQL hourly rows → pure metrics → RPC freshness → table/JSON. Layering is CLI → domain (<code>dex/</code>, <code>screening/</code>) → adapters → chain traits + Alloy. Strategies split pure decision functions from async runners (~180s poll) with in-memory state only. <code>f64</code> is ranking-only, never for transactions. <code>archive/</code> is dead V2 code.</p>
+    <p><strong>Pain points.</strong> Screener is Base-only with no security filter, composite score, or entry automation. Strategies manage pre-selected NFTs only—no screen→enter pipeline. Fees crystallize only on close; SKIM / parasitic / Fee-Edge plans live under <code>ignore/</code> but are not shipped. <code>notes.md</code> records IL wipeouts (e.g. Grippy/WETH −55%) and wants a composite score plus episode DB columns. Collect→swap is non-atomic; restart resets strategy thresholds.</p>
+    <p><strong>Leverage.</strong> Pure metrics + serializable snapshots; strategy decision/runner split; PositionManager collect/swap primitives; descriptor registry stub for multi-chain; Fly + keystore secrets path already used operationally.</p>
+    <p><strong>Past learnings.</strong> No <code>docs/solutions/</code> or <code>CONCEPTS.md</code>—greenfield relative to institutional memory.</p>
+    <p><strong>External context.</strong> Market splits vault ALMs (Gamma, Arrakis, Steer) vs self-directed analytics (Revert). Sparse CLI-first full loop without custody. APR is a trap metric; subgraph for discovery, RPC for truth; concentrated liquidity behaves like short vol; JIT dilutes resting LPs. Opportunity wedge: operator-owned binary that unifies honest ranking, execution, and local strategies.</p>
+  </section>
+
+  <section id="topic-axes">
+    <h2>Topic Axes</h2>
+    <p>Decomposition skipped — surprise-me mode.</p>
+  </section>
+
+  <section id="ranked-ideas">
+    <h2>Ranked Ideas</h2>
+    <ul class="jump">
+      <li><a href="#idea-1">1. Cash-flow harvest spine</a></li>
+      <li><a href="#idea-2">2. Anti-APR + admit gate</a></li>
+      <li><a href="#idea-3">3. Restart-proof journal</a></li>
+      <li><a href="#idea-4">4. EpisodeSpec handoff</a></li>
+      <li><a href="#idea-5">5. Never-recenter capital</a></li>
+      <li><a href="#idea-6">6. Episode laboratory</a></li>
+      <li><a href="#idea-7">7. Multi-chain descriptors</a></li>
+    </ul>
+
+    <article class="idea" id="idea-1">
+      <h3><span class="id-chip">1</span> Cash-flow harvest spine + SKIM</h3>
+      <p>Make mid-flight fee banking the product spine, not a one-off strategy. Ship one shared harvest primitive: estimate fees → economic dust/gas gate → collect → settle volatile to USDC → record realized USD, with explicit recovery if the swap leg fails after collect. Then hang SKIM (and later every close/harvest path) on that spine so realized PnL is monotonic even when the volatile bag goes to zero.</p>
+      <div class="diagram" aria-hidden="true">
+        <svg viewBox="0 0 720 170" width="100%" height="170" xmlns="http://www.w3.org/2000/svg" role="img">
+          <rect x="12" y="48" width="110" height="52" rx="8" fill="#e3f2eb" stroke="#0f6b4c"/>
+          <text x="67" y="78" text-anchor="middle" font-size="13" fill="#0a4d37" font-family="system-ui,sans-serif">NFT open</text>
+          <path d="M128 74 H168" stroke="#5c635c" stroke-width="2" marker-end="url(#a)"/>
+          <rect x="172" y="48" width="120" height="52" rx="8" fill="#ffffff" stroke="#5c635c"/>
+          <text x="232" y="78" text-anchor="middle" font-size="13" fill="#1a1c1a" font-family="system-ui,sans-serif">Harvest spine</text>
+          <path d="M298 74 H338" stroke="#5c635c" stroke-width="2" marker-end="url(#a)"/>
+          <rect x="342" y="48" width="120" height="52" rx="8" fill="#e3f2eb" stroke="#0f6b4c"/>
+          <text x="402" y="78" text-anchor="middle" font-size="13" fill="#0a4d37" font-family="system-ui,sans-serif">USDC banked</text>
+          <path d="M468 74 H508" stroke="#5c635c" stroke-width="2" marker-end="url(#a)"/>
+          <rect x="512" y="48" width="180" height="52" rx="8" fill="#f8efe3" stroke="#7a4a12"/>
+          <text x="602" y="72" text-anchor="middle" font-size="12" fill="#7a4a12" font-family="system-ui,sans-serif">Principal may dump</text>
+          <text x="602" y="90" text-anchor="middle" font-size="12" fill="#7a4a12" font-family="system-ui,sans-serif">skim stays skimmed</text>
+          <text x="232" y="140" text-anchor="middle" font-size="12" fill="#5c635c" font-family="system-ui,sans-serif">Today fees only realize on close → wipe with the bag</text>
+          <defs>
+            <marker id="a" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+              <path d="M0,0 L6,3 L0,6 Z" fill="#5c635c"/>
+            </marker>
+          </defs>
+        </svg>
+      </div>
+      <p class="diagram-caption">Illustrative: continuous milking vs carcass-at-close. Conceptual only.</p>
+      <dl class="fields">
+        <dt>Basis</dt>
+        <dd><code>direct:</code> SKIM plan names shared weakness “fees are only realized when the position closes”; <code>notes.md</code> Grippy wipeout; <code>collect_fees</code> can lose <code>CollectOutcome</code> after on-chain collect if swap fails; three runners lack mid-flight harvest.</dd>
+        <dt>Rationale</dt>
+        <dd>Small-capital Base LPing fails psychologically and economically when “good fee days” die with one dump. Realized USDC is the only metric that survives; shared plumbing unlocks SKIM and upgrades every exit path.</dd>
+        <dt>Downsides</dt>
+        <dd>More on-chain legs and OKX geo friction; dust harvests can lose money without a hard breakeven gate; changes operator expectations vs current close-only model.</dd>
+      </dl>
+      <div class="metric-row">
+        <span class="chip conf-high">Confidence 88%</span>
+        <span class="chip">Complexity High</span>
+      </div>
+    </article>
+
+    <article class="idea" id="idea-2">
+      <h3><span class="id-chip">2</span> Anti-APR ranking + hard admit gate</h3>
+      <p>Stop teaching operators to mint the APR trap. Make default discovery a reject-first pipeline (age, TVL floor, volume/TVL band, fee tier, size-vs-TVL, security, sellability) and rank only survivors by a pluggable pure score—starting with the notes composite (Fees/TVL, Volume/TVL, age)—while demoting gross fee APR to a diagnostic column. Unknown security ⇒ absent, not “maybe.”</p>
+      <dl class="fields">
+        <dt>Basis</dt>
+        <dd><code>direct:</code> research sorts by gross fee APR while docs say it is not expected LP return; metrics already expose fees, volume/TVL, age inputs; Graph adapter explicitly skips security checks; notes composite + wipeout log; Fee-Edge admit rules written but unshipped.</dd>
+        <dt>Rationale</dt>
+        <dd>Selection kills more capital than stop placement. Changing what the table trusts is the highest-leverage read-only product change and is the prerequisite for any safe screen→enter path.</dd>
+        <dt>Downsides</dt>
+        <dd>Hard vetoes can yield empty tables on quiet days; sellability quotes depend on OKX (VPN pain); composite weights will be wrong until episode data exists.</dd>
+      </dl>
+      <div class="metric-row">
+        <span class="chip conf-high">Confidence 90%</span>
+        <span class="chip">Complexity Medium</span>
+      </div>
+    </article>
+
+    <article class="idea" id="idea-3">
+      <h3><span class="id-chip">3</span> Restart-proof strategy journal</h3>
+      <p>Treat process death as normal ops (Fly one-shots, laptop sleep, deploy). Persist peak tick, trail stop, harvest ledger, lifecycle phase, and in-flight write intent; on boot reconcile chain + wallet + receipts before any new write. Without this, SKIM ratchets and multi-tx close/harvest are cosplay automation.</p>
+      <dl class="fields">
+        <dt>Basis</dt>
+        <dd><code>direct:</code> static_active documents restart reconstructing original thresholds; static_inactive resets to Idle; strategies note non-atomic multi-tx and no blind resubmit; SKIM/Fee-Edge plans require peak/ledger/journal across restarts; notes already use Fly machine runs.</dd>
+        <dt>Rationale</dt>
+        <dd>Every advanced policy (trail, harvest totals, cooldowns) is unsafe unattended until restart preserves risk state. This is the reliability substrate for ideas 1 and 5.</dd>
+        <dt>Downsides</dt>
+        <dd>Schema design and migration; risk of “journal truth” diverging from chain if reconciliation is sloppy; adds ops surface (local SQLite vs volume mounts on Fly).</dd>
+      </dl>
+      <div class="metric-row">
+        <span class="chip conf-high">Confidence 86%</span>
+        <span class="chip">Complexity Medium</span>
+      </div>
+    </article>
+
+    <article class="idea" id="idea-4">
+      <h3><span class="id-chip">4</span> Typed EpisodeSpec screen→enter handoff</h3>
+      <p>Close the cliff between <code>research pools --json</code> and “paste token-id into strategy.” Emit a versioned EpisodeSpec (pool key, fee tier, capital, range geometry, policy id, stop/trail, admit snapshot, index lag) that mint and strategy runners can dry-run or apply. Research stays keyless; execution consumes specs—no vault custody.</p>
+      <div class="diagram" aria-hidden="true">
+        <svg viewBox="0 0 720 150" width="100%" height="150" xmlns="http://www.w3.org/2000/svg" role="img">
+          <rect x="20" y="40" width="150" height="60" rx="8" fill="#e8eef7" stroke="#1e3a5f"/>
+          <text x="95" y="68" text-anchor="middle" font-size="13" fill="#1e3a5f" font-family="system-ui,sans-serif">research pools</text>
+          <text x="95" y="86" text-anchor="middle" font-size="11" fill="#1e3a5f" font-family="system-ui,sans-serif">read-only rank</text>
+          <path d="M178 70 H230" stroke="#5c635c" stroke-width="2" marker-end="url(#b)"/>
+          <rect x="234" y="40" width="170" height="60" rx="8" fill="#e3f2eb" stroke="#0f6b4c"/>
+          <text x="319" y="68" text-anchor="middle" font-size="13" fill="#0a4d37" font-family="system-ui,sans-serif">EpisodeSpec</text>
+          <text x="319" y="86" text-anchor="middle" font-size="11" fill="#0a4d37" font-family="system-ui,sans-serif">typed flight strip</text>
+          <path d="M412 70 H464" stroke="#5c635c" stroke-width="2" marker-end="url(#b)"/>
+          <rect x="468" y="20" width="110" height="44" rx="8" fill="#ffffff" stroke="#5c635c"/>
+          <text x="523" y="46" text-anchor="middle" font-size="12" fill="#1a1c1a" font-family="system-ui,sans-serif">mint / open</text>
+          <rect x="468" y="76" width="110" height="44" rx="8" fill="#ffffff" stroke="#5c635c"/>
+          <text x="523" y="102" text-anchor="middle" font-size="12" fill="#1a1c1a" font-family="system-ui,sans-serif">strategy attach</text>
+          <path d="M412 55 C440 40, 440 40, 468 42" stroke="#5c635c" stroke-width="1.5" fill="none"/>
+          <path d="M412 85 C440 100, 440 100, 468 98" stroke="#5c635c" stroke-width="1.5" fill="none"/>
+          <defs>
+            <marker id="b" markerWidth="8" markerHeight="8" refX="6" refY="3" orient="auto">
+              <path d="M0,0 L6,3 L0,6 Z" fill="#5c635c"/>
+            </marker>
+          </defs>
+        </svg>
+      </div>
+      <p class="diagram-caption">Illustrative handoff: approach never clears takeoff without a strip.</p>
+      <dl class="fields">
+        <dt>Basis</dt>
+        <dd><code>direct:</code> research never constructs a wallet; strategies are policies for existing NFTs requiring <code>--token-id</code>; snapshots already serializable; Fee-Edge names the preselected-NFT gap; market sparse CLI full-loop without custody.</dd>
+        <dt>Rationale</dt>
+        <dd>Human glue is where fat-fingers and abandoned opportunities live. A typed strip freezes the admit/rank evidence that justified entry and makes automation incremental (emit → dry-run → live).</dd>
+        <dt>Downsides</dt>
+        <dd>Spec versioning; stale strips if chart currency isn’t enforced; temptation to skip human review once auto-mint exists.</dd>
+      </dl>
+      <div class="metric-row">
+        <span class="chip conf-high">Confidence 84%</span>
+        <span class="chip">Complexity Medium–High</span>
+      </div>
+    </article>
+
+    <article class="idea" id="idea-5">
+      <h3><span class="id-chip">5</span> Never-recenter capital policy</h3>
+      <p>Invert dynamic’s same-width remint chase: when price escapes, close fully to settlement USDC, cooldown, and only re-enter if the screener’s current edge still passes. Treat capital as a USDC envelope managing ephemeral episodes—not a babysitter glued to one NFT forever.</p>
+      <dl class="fields">
+        <dt>Basis</dt>
+        <dd><code>direct:</code> strategies mod documents dynamic reminting same-width on favorable expansion; Fee-Edge says never blindly recenter—close to USDC and rescreen; external: CL ≈ short vol and chase after the move amplifies LVR; notes show capital stuck in toxic hosts.</dd>
+        <dt>Rationale</dt>
+        <dd>On L2 memecoins, “staying deployed” is often the bug. Capital-state framing unlocks multi-episode ops without vault custody and pairs naturally with honest ranking.</dd>
+        <dt>Downsides</dt>
+        <dd>More round-trips and gas; miss mean-reversion fees after exit; requires admit/rank quality so rescreen isn’t random.</dd>
+      </dl>
+      <div class="metric-row">
+        <span class="chip conf-med">Confidence 78%</span>
+        <span class="chip">Complexity Medium</span>
+      </div>
+    </article>
+
+    <article class="idea" id="idea-6">
+      <h3><span class="id-chip">6</span> Local episode laboratory + counterfactuals</h3>
+      <p>Reframe apogee as a local LP lab: every open→harvest→close writes a fixed episode schema (pair, range, capital, gas, fees banked, % of TVL, exit reason, net USDC) plus counterfactuals (hold USDC, hold volatile, close-only never-harvest). Paper shadow runs and pure decision replay feed the same store so ranking weights and policies earn promotion from evidence, not vibes.</p>
+      <dl class="fields">
+        <dt>Basis</dt>
+        <dd><code>direct:</code> notes already list desired DB columns and hand trade diary; no durable episode store in runners; Fee-Edge demands shadow runs and OOS promotion; decision/runner split already enables RPC-free tests; external Revert-class honesty is the solo-LP gold standard.</dd>
+        <dt>Rationale</dt>
+        <dd>Without episode truth, composite scores and strategy claims cannot be calibrated. This is the feedback loop that makes every other idea learnable and is the only anti-APR instrument you fully own.</dd>
+        <dt>Downsides</dt>
+        <dd>Schema + write discipline on every path; counterfactual fidelity is approximate; slow to feel valuable until N episodes accumulate.</dd>
+      </dl>
+      <div class="metric-row">
+        <span class="chip conf-high">Confidence 82%</span>
+        <span class="chip">Complexity Medium–High</span>
+      </div>
+    </article>
+
+    <article class="idea" id="idea-7">
+      <h3><span class="id-chip">7</span> Multi-chain screener via descriptor registry</h3>
+      <p>Productize “add a SubgraphDescriptor + lag budget + fixture” as the only screener onboarding step. Execution already spans five chains; discovery is a single Base match arm. Registry growth multiplies ranking, JSON export, and later EpisodeSpecs sideways without rewriting orchestration.</p>
+      <dl class="fields">
+        <dt>Basis</dt>
+        <dd><code>direct:</code> <code>uniswap_v3_descriptor_with_override</code> only returns Base and bails for other chains; research CLI already takes <code>--chain</code>; pure metrics are chain-agnostic; chains module already holds multi-chain metadata for execution.</dd>
+        <dt>Rationale</dt>
+        <dd>Cheap, reviewable leverage: turns the screener from a Base prototype into a portfolio tool and compounds every ranking/admit improvement across chains.</dd>
+        <dt>Downsides</dt>
+        <dd>Subgraph schema drift per deployment; lag budgets differ; without idea 2, multi-chain just multiplies APR traps.</dd>
+      </dl>
+      <div class="metric-row">
+        <span class="chip conf-high">Confidence 85%</span>
+        <span class="chip">Complexity Low–Medium</span>
+      </div>
+    </article>
+  </section>
+
+  <section id="rejection-summary">
+    <h2>Rejection Summary</h2>
+    <table>
+      <thead>
+        <tr><th>#</th><th>Idea / theme</th><th>Reason rejected</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>1</td><td>Sensor canary $1–$5 mints</td><td>Weak basis: gas/swap noise can dominate micro size; unreliable bankable-fee signal</td></tr>
+        <tr><td>2</td><td>CVSS-style pool health vector alone</td><td>Display polish; hard admit + pluggable ranker already cover structure</td></tr>
+        <tr><td>3</td><td>Poison-pool invert index</td><td>Novelty without edge over hard security/sellability vetoes</td></tr>
+        <tr><td>4</td><td>Cold/hot + Fly one-NFT mesh as product</td><td>Ops packaging; weak code leverage vs harvest spine / journal</td></tr>
+        <tr><td>5</td><td>Shadow fleet / replay standalone</td><td>Folded into episode laboratory (#6)</td></tr>
+        <tr><td>6</td><td>Block-reactive poll alone</td><td>Sound ops fix; below ambition floor relative to product spine</td></tr>
+        <tr><td>7</td><td>Net fee-edge underwriting alone</td><td>Subsumed by anti-APR + admit (#2)</td></tr>
+        <tr><td>8</td><td>SKIM-only “never auto-mint” policy</td><td>Policy variant of harvest spine / EpisodeSpec; not a separate product bet</td></tr>
+        <tr><td>9</td><td>Regime geometry / ROE packages</td><td>Premature sensors; Fee-Edge-only; below foundation of harvest + never-recenter</td></tr>
+        <tr><td>10</td><td>Collect/swap recovery alone</td><td>Merged into cash-flow harvest spine (#1)</td></tr>
+        <tr><td>11</td><td>Pluggable rankers alone</td><td>Merged into anti-APR stack (#2)</td></tr>
+        <tr><td>12</td><td>Shared fee-realization alone</td><td>Merged into cash-flow harvest spine (#1)</td></tr>
+        <tr><td>13</td><td>Generic “add more strategies”</td><td>Below ambition floor / listicle; no unique basis beyond plans already in ignore/</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <footer class="composition-signal">
+    Composed 2026-07-27 by ce-ideate · surprise-me · repo apogee · run 8a094c4a
+  </footer>
+</div>
+</body>
+</html>
