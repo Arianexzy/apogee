@@ -36,10 +36,17 @@ use crate::{
 ///
 /// Does not compare Subgraph lag to an RPC head (that is the discovery service).
 ///
+/// Unparseable individual rows (empty token symbols, bad addresses, non-finite
+/// USD, etc.) are **skipped with a warning** so one dirty Subgraph entity does
+/// not abort the whole chain. Transport failures, page `_meta` mismatches,
+/// conflicting duplicates, non-advancing cursors, and the page cap still fail
+/// the fetch.
+///
 /// # Errors
 ///
 /// Transport/GraphQL failures, window math errors, page meta mismatches,
-/// invalid rows, conflicting duplicates, non-advancing cursors, or page cap.
+/// conflicting duplicates / pool metadata changes, non-advancing cursors, or
+/// page cap.
 pub async fn fetch_pool_hours(
     client: &TheGraphClient,
     descriptor: &SubgraphDescriptor,
@@ -100,8 +107,18 @@ where
 
         let row_count = page.pool_hour_datas.len();
         for row in &page.pool_hour_datas {
-            let record = parse_pool_hour_row(chain, row)?;
-            ingest_record(record, &mut records, &mut seen, &mut pool_meta)?;
+            match parse_pool_hour_row(chain, row) {
+                Ok(record) => {
+                    ingest_record(record, &mut records, &mut seen, &mut pool_meta)?;
+                }
+                Err(err) => {
+                    tracing::warn!(
+                        chain = %chain,
+                        error = %err,
+                        "skipping unparseable poolHourDatas row"
+                    );
+                }
+            }
         }
 
         if row_count < POOL_HOUR_PAGE_SIZE as usize {
@@ -371,5 +388,56 @@ mod tests {
         .await
         .expect_err("deployment");
         assert!(format!("{error:#}").contains("deployment"));
+    }
+
+    #[tokio::test]
+    async fn skips_unparseable_rows_and_keeps_valid_ones() {
+        let meta = pinned_meta();
+        let mut page = fixture_page();
+        // Empty symbol on first pool's first hourly row (pool 0x…aaa).
+        page.pool_hour_datas[0].pool.token0.symbol = String::new();
+        // Invalid address on the middle row (pool 0x…bbb).
+        page.pool_hour_datas[1].pool.id = "not-an-address".to_string();
+        // Third row stays valid (second hour for pool 0x…aaa).
+
+        let records = fetch_pool_hours_with(ChainName::Base, &meta, 24, |_| {
+            let page = page.clone();
+            async move { Ok(page) }
+        })
+        .await
+        .expect("fetch should succeed despite dirty rows");
+
+        assert_eq!(records.len(), 1, "only the valid row should remain");
+        assert_eq!(records[0].token0.symbol, "USDC");
+        assert_eq!(records[0].token1.symbol, "WETH");
+        assert_eq!(records[0].period_start_unix, 1_700_003_600);
+    }
+
+    #[tokio::test]
+    async fn all_unparseable_rows_yield_empty_ok() {
+        let meta = pinned_meta();
+        let mut page = fixture_page();
+        for row in &mut page.pool_hour_datas {
+            row.pool.token0.symbol.clear();
+        }
+
+        let records = fetch_pool_hours_with(ChainName::Base, &meta, 24, |_| {
+            let page = page.clone();
+            async move { Ok(page) }
+        })
+        .await
+        .expect("all-bad page is Ok(empty), not Err");
+        assert!(records.is_empty());
+    }
+
+    #[tokio::test]
+    async fn transport_error_still_fails_fetch() {
+        let meta = pinned_meta();
+        let error = fetch_pool_hours_with(ChainName::Base, &meta, 24, |_| async {
+            eyre::bail!("simulated GraphQL transport failure")
+        })
+        .await
+        .expect_err("transport");
+        assert!(format!("{error:#}").contains("transport"));
     }
 }

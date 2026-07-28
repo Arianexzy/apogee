@@ -276,6 +276,15 @@ mod tests {
     }
 
     #[test]
+    fn rejects_empty_token_symbol() {
+        let mut page = fixture_page();
+        page.pool_hour_datas[0].pool.token1.symbol = "   ".to_string();
+        let row = &page.pool_hour_datas[0];
+        let error = parse_pool_hour_row(ChainName::Base, row).expect_err("empty symbol");
+        assert!(format!("{error:#}").contains("empty token symbol"));
+    }
+
+    #[test]
     fn accepts_negative_usd_from_subgraph() {
         let mut page = fixture_page();
         page.pool_hour_datas[0].tvl_usd = json!(-396.16);
