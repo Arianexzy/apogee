@@ -180,6 +180,8 @@ fn aggregate_group(
     let tvl_usd = newest.tvl_usd;
     let volume_tvl_ratio = volume_tvl_ratio(volume_usd, tvl_usd)
         .wrap_err_with(|| format!("volume/TVL ratio failed for pool {}", key.address))?;
+    let fees_tvl_ratio = fees_tvl_ratio(fees_usd, tvl_usd)
+        .wrap_err_with(|| format!("fees/TVL ratio failed for pool {}", key.address))?;
     let gross_fee_apr_percent = gross_fee_apr_percent(fees_usd, tvl_usd, lookback_hours)
         .wrap_err_with(|| format!("gross fee APR calculation failed for pool {}", key.address))?;
 
@@ -200,6 +202,7 @@ fn aggregate_group(
             fees_usd,
             transaction_count,
             volume_tvl_ratio,
+            fees_tvl_ratio,
             gross_fee_apr_percent,
         },
     })
@@ -254,6 +257,21 @@ fn volume_tvl_ratio(volume_usd: f64, tvl_usd: f64) -> Result<Option<f64>> {
     let ratio = volume_usd / tvl_usd;
     if !ratio.is_finite() {
         eyre::bail!("volume_tvl_ratio is not finite: {ratio}");
+    }
+    Ok(Some(ratio))
+}
+
+/// Window `fees / tvl` when TVL is strictly positive; errors if the quotient is non-finite.
+fn fees_tvl_ratio(fees_usd: f64, tvl_usd: f64) -> Result<Option<f64>> {
+    if tvl_usd <= 0.0 {
+        return Ok(None);
+    }
+    if !fees_usd.is_finite() || !tvl_usd.is_finite() {
+        eyre::bail!("fees_usd and tvl_usd must be finite for fees/TVL ratio");
+    }
+    let ratio = fees_usd / tvl_usd;
+    if !ratio.is_finite() {
+        eyre::bail!("fees_tvl_ratio is not finite: {ratio}");
     }
     Ok(Some(ratio))
 }
@@ -409,6 +427,7 @@ mod tests {
         assert_eq!(snap.metrics.transaction_count, 5);
         assert_eq!(snap.metrics.tvl_usd, 1_000.0);
         assert_eq!(snap.metrics.volume_tvl_ratio, Some(0.1));
+        assert_eq!(snap.metrics.fees_tvl_ratio, Some(0.01));
         // (10/1000) * (24/24) * 365 * 100 = 365
         assert_eq!(snap.metrics.gross_fee_apr_percent, Some(365.0));
         assert_eq!(snap.tick, -10);
@@ -432,6 +451,7 @@ mod tests {
         assert_eq!(snap.metrics.tvl_usd, 2_000.0);
         assert_eq!(snap.tick, 99);
         assert_eq!(snap.metrics.volume_tvl_ratio, Some(150.0 / 2_000.0));
+        assert_eq!(snap.metrics.fees_tvl_ratio, Some(12.0 / 2_000.0));
     }
 
     #[test]
@@ -456,6 +476,7 @@ mod tests {
         assert_eq!(out[0].metrics.volume_usd, 50.0);
         assert_eq!(out[0].metrics.fees_usd, 5.0);
         assert_eq!(out[0].metrics.volume_tvl_ratio, None);
+        assert_eq!(out[0].metrics.fees_tvl_ratio, None);
         assert_eq!(out[0].metrics.gross_fee_apr_percent, None);
     }
 

@@ -41,6 +41,8 @@ pub struct PoolWindowMetrics {
     pub transaction_count: u64,
     /// `volume_usd / tvl_usd`, or `None` when TVL is not positive.
     pub volume_tvl_ratio: Option<f64>,
+    /// Window `fees_usd / tvl_usd` (non-annualized fee intensity), or `None` when TVL ≤ 0.
+    pub fees_tvl_ratio: Option<f64>,
     /// Crude fee/TVL annualization for ranking — **not** expected LP return
     /// (excludes IL, LVR, range, gas, slippage, taxes). `None` when TVL ≤ 0.
     pub gross_fee_apr_percent: Option<f64>,
@@ -146,6 +148,7 @@ mod tests {
                 fees_usd: 1.5,
                 transaction_count: 9,
                 volume_tvl_ratio: Some(0.25),
+                fees_tvl_ratio: Some(0.0015),
                 gross_fee_apr_percent: Some(54.75),
             },
         };
@@ -159,6 +162,7 @@ mod tests {
         assert_eq!(value["fee_tier_ppm"], json!(3_000));
         assert_eq!(value["metrics"]["tvl_usd"], json!(1_000.0));
         assert_eq!(value["metrics"]["volume_tvl_ratio"], json!(0.25));
+        assert_eq!(value["metrics"]["fees_tvl_ratio"], json!(0.0015));
         assert_eq!(value["metrics"]["gross_fee_apr_percent"], json!(54.75));
         assert_eq!(value["metrics"]["transaction_count"], json!(9));
         assert!(value.get("feeTier").is_none());

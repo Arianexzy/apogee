@@ -1,15 +1,15 @@
-# Apogee Uniswap V3 research screening policy.
+# Apogee Uniswap V3 screening policy.
 #
-# This file is the single source of truth for session defaults and junk filters.
-# CLI flags (--chain, --lookback-hours, --limit) override only when you pass them.
+# Single source of truth for session defaults and filters.
+# CLI flags (--chain, --lookback-hours, --limit) override only when passed.
 #
-# Volume/tx floors are absolute totals for lookback_hours below — retune if you
-# change the lookback.
+# Volume/tx floors and fee-edge gates are for the lookback window below — retune
+# when you change lookback_hours.
 #
 # Override path: apogee screener --policy /path/to/policy.toml
 #
 # ---------------------------------------------------------------------------
-# Research-capable chains (exact lowercase spellings for run.chains / --chain):
+# Screener-capable chains (exact lowercase spellings for run.chains / --chain):
 #
 #   "arbitrum"   — Arbitrum One
 #   "base"       — Base
@@ -19,13 +19,11 @@
 # Multi-chain example:
 #   chains = ["base", "ethereum", "arbitrum", "bnb"]
 #
-# "polygon" is a valid Apogee chain name for positions/swaps but has NO research
-# Subgraph configured — including it here will fail discovery.
+# "polygon" is valid for positions/swaps but has NO screener Subgraph.
 # ---------------------------------------------------------------------------
 
 [run]
 # Chains to screen (order preserved). Multi-chain results are merged and ranked once.
-# Use only the spellings listed above.
 chains = ["base", "ethereum", "bnb"]
 
 # Indexed hourly lookback window length (1–168).
@@ -35,8 +33,14 @@ lookback_hours = 24
 limit = 500
 
 [filters]
+# --- Junk floors (drop trash) ---
+
 # Minimum latest-window TVL (USD).
 min_tvl_usd = 50000.0
+
+# Maximum latest-window TVL (USD). Drops mega-pools where a small wallet earns dust.
+# Omit or comment out to disable. Starter for a small fee harvester:
+max_tvl_usd = 10000000.0
 
 # Minimum sum of hourly volume over the lookback window (USD).
 min_volume_usd = 10000.0
@@ -47,5 +51,14 @@ min_pair_age_hours = 24.0
 # Minimum sum of hourly transaction counts over the lookback window.
 min_transaction_count = 25
 
-# Optional: uncomment to require minimum volume/TVL turnover.
+# Optional: minimum volume/TVL turnover.
 # min_volume_tvl_ratio = 0.05
+
+# --- Edge floors (drop low-pay majors / stables-like yield) ---
+# Gross fee APR is annualized fees/TVL for ranking only — not expected LP return.
+# Starter for "fast cash" bias; lower if the list is empty.
+min_gross_fee_apr_percent = 50.0
+
+# Optional: minimum non-annualized fees_usd/tvl_usd over the window.
+# Roughly related to APR: for 24h lookback, fees/tvl ≈ APR% / (365 * 100).
+# min_fees_tvl_ratio = 0.001

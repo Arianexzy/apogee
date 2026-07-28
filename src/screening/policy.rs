@@ -46,13 +46,40 @@ pub struct ScreeningPolicy {
     pub min_transaction_count: u64,
     /// Optional floor on `volume_usd / tvl_usd` when TVL is positive.
     pub min_volume_tvl_ratio: Option<f64>,
+    /// Optional ceiling on latest-window TVL (drop mega-oceans). `None` = no max.
+    pub max_tvl_usd: Option<f64>,
+    /// Optional floor on gross fee APR percent. `None` = no min.
+    pub min_gross_fee_apr_percent: Option<f64>,
+    /// Optional floor on window `fees_usd / tvl_usd`. `None` = no min.
+    pub min_fees_tvl_ratio: Option<f64>,
 }
 
 /// Filter-only defaults when optional `[filters]` keys are omitted.
 ///
-/// Must stay aligned with `configs/screening/default.toml` filter values.
-fn default_filters() -> (f64, f64, f64, u64, Option<f64>) {
-    (50_000.0, 10_000.0, 24.0, 25, None)
+/// Edge gates (max TVL / min APR / min fees-TVL) default off when keys are
+/// omitted; set them explicitly in default.toml for the shipped profile.
+struct FilterDefaults {
+    min_tvl_usd: f64,
+    min_volume_usd: f64,
+    min_pair_age_hours: f64,
+    min_transaction_count: u64,
+    min_volume_tvl_ratio: Option<f64>,
+    max_tvl_usd: Option<f64>,
+    min_gross_fee_apr_percent: Option<f64>,
+    min_fees_tvl_ratio: Option<f64>,
+}
+
+fn default_filters() -> FilterDefaults {
+    FilterDefaults {
+        min_tvl_usd: 50_000.0,
+        min_volume_usd: 10_000.0,
+        min_pair_age_hours: 24.0,
+        min_transaction_count: 25,
+        min_volume_tvl_ratio: None,
+        max_tvl_usd: None,
+        min_gross_fee_apr_percent: None,
+        min_fees_tvl_ratio: None,
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -76,6 +103,9 @@ struct FiltersSection {
     min_pair_age_hours: Option<f64>,
     min_transaction_count: Option<u64>,
     min_volume_tvl_ratio: Option<f64>,
+    max_tvl_usd: Option<f64>,
+    min_gross_fee_apr_percent: Option<f64>,
+    min_fees_tvl_ratio: Option<f64>,
 }
 
 impl ScreeningPolicy {
@@ -104,17 +134,20 @@ impl ScreeningPolicy {
     pub fn from_toml_str(toml_text: &str) -> Result<Self> {
         let file: PolicyFile = toml::from_str(toml_text).wrap_err("failed to parse policy TOML")?;
         let chains = parse_chains(&file.run.chains)?;
-        let (def_tvl, def_vol, def_age, def_txs, def_ratio) = default_filters();
+        let d = default_filters();
         let f = file.filters;
         let policy = Self {
             chains,
             lookback_hours: file.run.lookback_hours,
             limit: file.run.limit,
-            min_tvl_usd: f.min_tvl_usd.unwrap_or(def_tvl),
-            min_volume_usd: f.min_volume_usd.unwrap_or(def_vol),
-            min_pair_age_hours: f.min_pair_age_hours.unwrap_or(def_age),
-            min_transaction_count: f.min_transaction_count.unwrap_or(def_txs),
-            min_volume_tvl_ratio: f.min_volume_tvl_ratio.or(def_ratio),
+            min_tvl_usd: f.min_tvl_usd.unwrap_or(d.min_tvl_usd),
+            min_volume_usd: f.min_volume_usd.unwrap_or(d.min_volume_usd),
+            min_pair_age_hours: f.min_pair_age_hours.unwrap_or(d.min_pair_age_hours),
+            min_transaction_count: f.min_transaction_count.unwrap_or(d.min_transaction_count),
+            min_volume_tvl_ratio: f.min_volume_tvl_ratio.or(d.min_volume_tvl_ratio),
+            max_tvl_usd: f.max_tvl_usd.or(d.max_tvl_usd),
+            min_gross_fee_apr_percent: f.min_gross_fee_apr_percent.or(d.min_gross_fee_apr_percent),
+            min_fees_tvl_ratio: f.min_fees_tvl_ratio.or(d.min_fees_tvl_ratio),
         };
         policy.validate()?;
         Ok(policy)
@@ -148,13 +181,25 @@ impl ScreeningPolicy {
                 eyre::bail!("{name} must be >= 0");
             }
         }
-        if let Some(ratio) = self.min_volume_tvl_ratio {
-            if !ratio.is_finite() {
-                eyre::bail!("min_volume_tvl_ratio must be finite");
+        for (name, value) in [
+            ("min_volume_tvl_ratio", self.min_volume_tvl_ratio),
+            ("max_tvl_usd", self.max_tvl_usd),
+            ("min_gross_fee_apr_percent", self.min_gross_fee_apr_percent),
+            ("min_fees_tvl_ratio", self.min_fees_tvl_ratio),
+        ] {
+            if let Some(v) = value {
+                if !v.is_finite() {
+                    eyre::bail!("{name} must be finite");
+                }
+                if v < 0.0 {
+                    eyre::bail!("{name} must be >= 0");
+                }
             }
-            if ratio < 0.0 {
-                eyre::bail!("min_volume_tvl_ratio must be >= 0");
-            }
+        }
+        if let (min, Some(max)) = (self.min_tvl_usd, self.max_tvl_usd)
+            && min > max
+        {
+            eyre::bail!("min_tvl_usd ({min}) must be <= max_tvl_usd ({max})");
         }
         Ok(())
     }
@@ -293,6 +338,9 @@ impl ScreeningPolicy {
             min_pair_age_hours,
             min_transaction_count,
             min_volume_tvl_ratio,
+            max_tvl_usd: None,
+            min_gross_fee_apr_percent: None,
+            min_fees_tvl_ratio: None,
         }
     }
 }
@@ -460,6 +508,45 @@ min_tvl_usd = -1
         )
         .expect_err("negative");
         assert!(format!("{err:#}").contains("min_tvl_usd"));
+    }
+
+    #[test]
+    fn rejects_min_tvl_above_max_tvl() {
+        let err = ScreeningPolicy::from_toml_str(
+            r#"
+[run]
+chains = ["base"]
+lookback_hours = 24
+limit = 50
+
+[filters]
+min_tvl_usd = 1000000
+max_tvl_usd = 100
+"#,
+        )
+        .expect_err("min>max");
+        assert!(format!("{err:#}").contains("max_tvl_usd"));
+    }
+
+    #[test]
+    fn loads_edge_filter_keys() {
+        let policy = ScreeningPolicy::from_toml_str(
+            r#"
+[run]
+chains = ["base"]
+lookback_hours = 24
+limit = 50
+
+[filters]
+max_tvl_usd = 5000000
+min_gross_fee_apr_percent = 40
+min_fees_tvl_ratio = 0.002
+"#,
+        )
+        .expect("load");
+        assert_eq!(policy.max_tvl_usd, Some(5_000_000.0));
+        assert_eq!(policy.min_gross_fee_apr_percent, Some(40.0));
+        assert_eq!(policy.min_fees_tvl_ratio, Some(0.002));
     }
 
     #[test]

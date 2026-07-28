@@ -204,7 +204,7 @@ fn print_json(report: &PoolDiscoveryReport) -> Result<()> {
 
 fn print_table(report: &PoolDiscoveryReport) {
     println!(
-        "CHAIN\tPOOL\tPAIR\tFEE\tTVL_USD\tVOLUME_USD\tFEES_USD\tTXS\tVOL/TVL\tGROSS_APR\tINDEXED_BLOCK"
+        "CHAIN\tPOOL\tPAIR\tFEE\tTVL_USD\tVOLUME_USD\tFEES_USD\tTXS\tVOL/TVL\tFEES/TVL\tGROSS_APR\tINDEXED_BLOCK"
     );
     for pool in &report.pools {
         let indexed = indexed_block_for(&report.sources, pool.key.chain);
@@ -227,7 +227,7 @@ fn format_table_row(pool: &PoolMarketSnapshot, indexed_block: u64) -> String {
         display_symbol(&pool.token1.symbol)
     );
     format!(
-        "{}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}\t{}\t{}",
+        "{}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}",
         pool.key.chain,
         pool.key.address,
         pair,
@@ -237,6 +237,7 @@ fn format_table_row(pool: &PoolMarketSnapshot, indexed_block: u64) -> String {
         pool.metrics.fees_usd,
         pool.metrics.transaction_count,
         format_optional_ratio(pool.metrics.volume_tvl_ratio, 4),
+        format_optional_ratio(pool.metrics.fees_tvl_ratio, 6),
         format_optional_ratio(pool.metrics.gross_fee_apr_percent, 4),
         indexed_block,
     )
@@ -315,6 +316,7 @@ mod tests {
                     fees_usd: 1.5,
                     transaction_count: 9,
                     volume_tvl_ratio: Some(0.25025),
+                    fees_tvl_ratio: Some(0.0015),
                     gross_fee_apr_percent: Some(54.75),
                 },
             }],
@@ -347,6 +349,7 @@ mod tests {
         assert_eq!(value["sources"][0]["indexed_block"], 99);
         assert_eq!(value["pools"][0]["key"]["chain"], "base");
         assert_eq!(value["pools"][0]["metrics"]["gross_fee_apr_percent"], 54.75);
+        assert_eq!(value["pools"][0]["metrics"]["fees_tvl_ratio"], 0.0015);
     }
 
     #[test]

@@ -135,14 +135,23 @@ limit = 500
 
 [filters]
 min_tvl_usd = 50000.0
+max_tvl_usd = 10000000.0          # optional: drop mega-pools
+min_gross_fee_apr_percent = 50.0  # optional: drop low-edge majors/stables
+# min_fees_tvl_ratio = 0.001      # optional: non-annualized fees/TVL floor
 # ...
 ```
 
-Hard filters run after aggregation and before the display limit: min TVL, min window volume, min pair age, min transaction count, optional min volume/TVL ratio. Non-positive TVL is always dropped. Volume/tx floors are **window totals** for `lookback_hours` — retune filters when you change lookback.
+Hard filters run after aggregation and before the display limit:
+
+- **Junk floors:** min TVL, min window volume, min pair age, min txs, optional min volume/TVL  
+- **Edge floors:** optional max TVL, min gross fee APR, min fees/TVL (kill low-pay oceans / sleepy majors without token lists)
+
+Non-positive TVL is always dropped. Volume/tx and fee-edge gates are **window totals** for `lookback_hours` — retune when you change lookback. `GROSS_APR` is annualized fees/TVL; `FEES/TVL` is the same fee intensity **before** annualization.
 
 **Metrics (ranking only, not investment advice):**
 
-- `GROSS_APR` / `gross_fee_apr_percent` — fee over latest TVL, annualized for the lookback (`× (24 / lookback_hours) × 365 × 100`). This is a crude fee/TVL screen. It is **not** expected LP return: it excludes impermanent loss, LVR, concentrated range, gas, slippage, and taxes. There is no guarantee of profitability.
+- `GROSS_APR` / `gross_fee_apr_percent` — fee over latest TVL, annualized for the lookback (`× (24 / lookback_hours) × 365 × 100`). Crude fee/TVL screen — **not** expected LP return (excludes IL, LVR, range, gas, slippage, taxes).
+- `FEES/TVL` / `fees_tvl_ratio` — window `fees_usd / tvl_usd` (non-annualized).
 - `VOL/TVL` — window volume divided by latest TVL (`N/A` when TVL is not positive).
 - Sort order: gross APR descending (pools without APR last), then fees USD descending, then full pool key (chain, protocol, address).
 
@@ -157,9 +166,9 @@ Hard filters run after aggregation and before the display limit: min TVL, min wi
 **Illustrative table output** (fabricated; not live market data):
 
 ```text
-CHAIN   POOL                                          PAIR       FEE     TVL_USD    VOLUME_USD  FEES_USD  TXS  VOL/TVL   GROSS_APR   INDEXED_BLOCK
-base    0x00000000000000000000000000000000000000A1   USDC/WETH   0.30%   1500000.00 25000.00    75.00     42   0.0167    18.2500     20000000
-ethereum 0x00000000000000000000000000000000000000B2  WETH/USDC   0.05%   8000000.00 120000.00   120.00    90   0.0150    5.4750      19000000
+CHAIN   POOL                                          PAIR       FEE     TVL_USD    VOLUME_USD  FEES_USD  TXS  VOL/TVL   FEES/TVL   GROSS_APR   INDEXED_BLOCK
+base    0x00000000000000000000000000000000000000A1   MEME/USDC   1.00%   150000.00   25000.00    75.00     42   0.1667    0.000500  182.5000    20000000
+bnb     0x00000000000000000000000000000000000000B2   TOKEN/USDT  0.30%   300000.00   12000.00    40.00     90   0.0400    0.000133  48.6667     11250000
 ```
 
 With `--json`, stdout is a pretty-printed `PoolDiscoveryReport` with a `sources` array (one entry per chain: `chain`, `provider`, `subgraph_id`, `deployment`, `indexed_block`, `indexed_at`, `rpc_head_block`) and the ranked `pools` array. This replaces the older singular `source` field.

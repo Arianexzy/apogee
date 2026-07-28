@@ -48,6 +48,11 @@ fn passes_policy(
     if m.tvl_usd < policy.min_tvl_usd {
         return false;
     }
+    if let Some(max_tvl) = policy.max_tvl_usd
+        && m.tvl_usd > max_tvl
+    {
+        return false;
+    }
     if m.volume_usd < policy.min_volume_usd {
         return false;
     }
@@ -65,6 +70,26 @@ fn passes_policy(
             Some(ratio) if ratio >= min_ratio => {}
             _ => return false,
         }
+    }
+
+    if let Some(min_apr) = policy.min_gross_fee_apr_percent {
+        match m.gross_fee_apr_percent {
+            Some(apr) if apr >= min_apr => {}
+            _ => return false,
+        }
+    }
+
+    if let Some(min_fees_tvl) = policy.min_fees_tvl_ratio {
+        match m.fees_tvl_ratio {
+            Some(ratio) if ratio >= min_fees_tvl => {}
+            _ => return false,
+        }
+    }
+
+    if let Some(ratio) = m.fees_tvl_ratio
+        && !ratio.is_finite()
+    {
+        return false;
     }
 
     true
@@ -126,6 +151,7 @@ mod tests {
                 fees_usd: 10.0,
                 transaction_count: txs,
                 volume_tvl_ratio: if tvl > 0.0 { Some(volume / tvl) } else { None },
+                fees_tvl_ratio: if tvl > 0.0 { Some(10.0 / tvl) } else { None },
                 gross_fee_apr_percent: apr,
             },
         }
@@ -228,6 +254,91 @@ mod tests {
             )
             .len(),
             1
+        );
+    }
+
+    #[test]
+    fn drops_above_max_tvl() {
+        let indexed = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
+        let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let mut policy = ScreeningPolicy::test_filters(0.0, 0.0, 0.0, 0, None);
+        policy.max_tvl_usd = Some(1_000_000.0);
+        assert!(
+            filter_snapshots(
+                &policy,
+                &[snap(5_000_000.0, 100.0, 10, created, Some(100.0))],
+                indexed
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            filter_snapshots(
+                &policy,
+                &[snap(500_000.0, 100.0, 10, created, Some(100.0))],
+                indexed
+            )
+            .len(),
+            1
+        );
+    }
+
+    #[test]
+    fn drops_below_min_gross_fee_apr() {
+        let indexed = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
+        let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let mut policy = ScreeningPolicy::test_filters(0.0, 0.0, 0.0, 0, None);
+        policy.min_gross_fee_apr_percent = Some(50.0);
+        assert!(
+            filter_snapshots(
+                &policy,
+                &[snap(100_000.0, 100.0, 10, created, Some(5.0))],
+                indexed
+            )
+            .is_empty()
+        );
+        assert_eq!(
+            filter_snapshots(
+                &policy,
+                &[snap(100_000.0, 100.0, 10, created, Some(50.0))],
+                indexed
+            )
+            .len(),
+            1
+        );
+        assert!(
+            filter_snapshots(
+                &policy,
+                &[snap(100_000.0, 100.0, 10, created, None)],
+                indexed
+            )
+            .is_empty()
+        );
+    }
+
+    #[test]
+    fn drops_below_min_fees_tvl_ratio() {
+        let indexed = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
+        let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let mut policy = ScreeningPolicy::test_filters(0.0, 0.0, 0.0, 0, None);
+        policy.min_fees_tvl_ratio = Some(0.01);
+        // fees_tvl in snap helper is 10/tvl → for tvl=1000 ratio=0.01
+        assert_eq!(
+            filter_snapshots(
+                &policy,
+                &[snap(1_000.0, 100.0, 10, created, Some(100.0))],
+                indexed
+            )
+            .len(),
+            1
+        );
+        // tvl=10_000 → fees/tvl = 0.001
+        assert!(
+            filter_snapshots(
+                &policy,
+                &[snap(10_000.0, 100.0, 10, created, Some(100.0))],
+                indexed
+            )
+            .is_empty()
         );
     }
 }

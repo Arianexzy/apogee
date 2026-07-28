@@ -384,6 +384,9 @@ mod tests {
             min_pair_age_hours: 0.0,
             min_transaction_count: 0,
             min_volume_tvl_ratio: None,
+            max_tvl_usd: None,
+            min_gross_fee_apr_percent: None,
+            min_fees_tvl_ratio: None,
         }
     }
 
@@ -508,6 +511,9 @@ mod tests {
             min_pair_age_hours: 0.0,
             min_transaction_count: 0,
             min_volume_tvl_ratio: None,
+            max_tvl_usd: None,
+            min_gross_fee_apr_percent: None,
+            min_fees_tvl_ratio: None,
         };
 
         let report = discover_pools_with(
