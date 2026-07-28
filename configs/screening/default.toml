@@ -1,9 +1,38 @@
 # Apogee Uniswap V3 research screening policy.
 #
-# Thresholds are absolute totals for the CLI lookback window (default 24h).
-# If you change --lookback-hours, retune volume and transaction floors.
+# This file is the single source of truth for session defaults and junk filters.
+# CLI flags (--chain, --lookback-hours, --limit) override only when you pass them.
+#
+# Volume/tx floors are absolute totals for lookback_hours below — retune if you
+# change the lookback.
 #
 # Override path: apogee research pools --policy /path/to/policy.toml
+#
+# ---------------------------------------------------------------------------
+# Research-capable chains (exact lowercase spellings for run.chains / --chain):
+#
+#   "arbitrum"   — Arbitrum One
+#   "base"       — Base
+#   "bnb"        — BNB Chain (BSC)
+#   "ethereum"   — Ethereum L1
+#
+# Multi-chain example:
+#   chains = ["base", "ethereum", "arbitrum", "bnb"]
+#
+# "polygon" is a valid Apogee chain name for positions/swaps but has NO research
+# Subgraph configured — including it here will fail discovery.
+# ---------------------------------------------------------------------------
+
+[run]
+# Chains to screen (order preserved). Multi-chain results are merged and ranked once.
+# Use only the spellings listed above.
+chains = ["base", "ethereum", "bnb"]
+
+# Indexed hourly lookback window length (1–168).
+lookback_hours = 24
+
+# Maximum pools after ranking (1–500).
+limit = 500
 
 [filters]
 # Minimum latest-window TVL (USD).

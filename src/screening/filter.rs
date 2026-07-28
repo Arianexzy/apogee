@@ -135,13 +135,7 @@ mod tests {
     fn keeps_pool_meeting_all_gates() {
         let indexed = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
         let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-        let policy = ScreeningPolicy {
-            min_tvl_usd: 1_000.0,
-            min_volume_usd: 100.0,
-            min_pair_age_hours: 24.0,
-            min_transaction_count: 5,
-            min_volume_tvl_ratio: None,
-        };
+        let policy = ScreeningPolicy::test_filters(1_000.0, 100.0, 24.0, 5, None);
         let out = filter_snapshots(
             &policy,
             &[snap(2_000.0, 200.0, 10, created, Some(10.0))],
@@ -154,13 +148,7 @@ mod tests {
     fn drops_below_min_tvl_even_with_high_apr() {
         let indexed = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
         let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-        let policy = ScreeningPolicy {
-            min_tvl_usd: 50_000.0,
-            min_volume_usd: 0.0,
-            min_pair_age_hours: 0.0,
-            min_transaction_count: 0,
-            min_volume_tvl_ratio: None,
-        };
+        let policy = ScreeningPolicy::test_filters(50_000.0, 0.0, 0.0, 0, None);
         let junk = snap(100.0, 1_000.0, 100, created, Some(1_000.0));
         let good = snap(60_000.0, 1_000.0, 100, created, Some(5.0));
         let out = filter_snapshots(&policy, &[junk, good], indexed);
@@ -172,13 +160,7 @@ mod tests {
     fn tvl_exactly_at_min_kept() {
         let indexed = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
         let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-        let policy = ScreeningPolicy {
-            min_tvl_usd: 1_000.0,
-            min_volume_usd: 0.0,
-            min_pair_age_hours: 0.0,
-            min_transaction_count: 0,
-            min_volume_tvl_ratio: None,
-        };
+        let policy = ScreeningPolicy::test_filters(1_000.0, 0.0, 0.0, 0, None);
         assert_eq!(
             filter_snapshots(
                 &policy,
@@ -198,13 +180,7 @@ mod tests {
     fn always_drops_non_positive_tvl() {
         let indexed = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
         let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-        let policy = ScreeningPolicy {
-            min_tvl_usd: 0.0,
-            min_volume_usd: 0.0,
-            min_pair_age_hours: 0.0,
-            min_transaction_count: 0,
-            min_volume_tvl_ratio: None,
-        };
+        let policy = ScreeningPolicy::test_filters(0.0, 0.0, 0.0, 0, None);
         assert!(
             filter_snapshots(&policy, &[snap(0.0, 100.0, 10, created, None)], indexed).is_empty()
         );
@@ -217,13 +193,7 @@ mod tests {
     fn pair_age_exactly_at_min_kept() {
         let indexed = Utc.with_ymd_and_hms(2026, 1, 2, 0, 0, 0).unwrap();
         let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap(); // 24h
-        let policy = ScreeningPolicy {
-            min_tvl_usd: 1.0,
-            min_volume_usd: 0.0,
-            min_pair_age_hours: 24.0,
-            min_transaction_count: 0,
-            min_volume_tvl_ratio: None,
-        };
+        let policy = ScreeningPolicy::test_filters(1.0, 0.0, 24.0, 0, None);
         assert_eq!(
             filter_snapshots(&policy, &[snap(10.0, 0.0, 0, created, Some(1.0))], indexed).len(),
             1
@@ -239,13 +209,7 @@ mod tests {
     fn optional_volume_tvl_ratio_gate() {
         let indexed = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
         let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
-        let policy = ScreeningPolicy {
-            min_tvl_usd: 100.0,
-            min_volume_usd: 0.0,
-            min_pair_age_hours: 0.0,
-            min_transaction_count: 0,
-            min_volume_tvl_ratio: Some(0.5),
-        };
+        let policy = ScreeningPolicy::test_filters(100.0, 0.0, 0.0, 0, Some(0.5));
         // volume/tvl = 0.2
         assert!(
             filter_snapshots(
