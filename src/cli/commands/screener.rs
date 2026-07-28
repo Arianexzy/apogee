@@ -210,6 +210,13 @@ fn print_table(report: &PoolDiscoveryReport) {
         let indexed = indexed_block_for(&report.sources, pool.key.chain);
         println!("{}", format_table_row(pool, indexed));
     }
+    // stderr so stdout stays pure TSV for piping
+    eprintln!("{}", format_pools_count(report.pools.len()));
+}
+
+/// Summary line for table mode (pool count after filter/rank/limit).
+fn format_pools_count(count: usize) -> String {
+    format!("pools: {count}")
 }
 
 fn indexed_block_for(sources: &[SourceMetadata], chain: ChainName) -> u64 {
@@ -338,6 +345,17 @@ mod tests {
         assert_eq!(format_optional_ratio(None, 4), "N/A");
         assert_eq!(format_optional_ratio(Some(0.25025), 4), "0.2502");
         assert_eq!(format_optional_ratio(Some(54.75), 4), "54.7500");
+    }
+
+    #[test]
+    fn format_pools_count_matches_len() {
+        assert_eq!(format_pools_count(0), "pools: 0");
+        assert_eq!(format_pools_count(20), "pools: 20");
+        let report = sample_report();
+        assert_eq!(
+            format_pools_count(report.pools.len()),
+            format!("pools: {}", report.pools.len())
+        );
     }
 
     #[test]
