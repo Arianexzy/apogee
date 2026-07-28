@@ -135,8 +135,18 @@ pub async fn discover_pools(
 /// `limit == 0`, or empty `sources` when pools is non-empty.
 pub fn merge_and_rank_snapshots(
     sources: Vec<SourceMetadata>,
+    pools: Vec<PoolMarketSnapshot>,
+    limit: usize,
+) -> Result<PoolDiscoveryReport> {
+    merge_and_rank_snapshots_with_errors(sources, pools, limit, Vec::new())
+}
+
+/// Like [`merge_and_rank_snapshots`], attaching per-chain discovery failures.
+pub fn merge_and_rank_snapshots_with_errors(
+    sources: Vec<SourceMetadata>,
     mut pools: Vec<PoolMarketSnapshot>,
     limit: usize,
+    errors: Vec<crate::screening::ChainDiscoveryError>,
 ) -> Result<PoolDiscoveryReport> {
     if limit == 0 {
         eyre::bail!("limit must be >= 1");
@@ -146,7 +156,11 @@ pub fn merge_and_rank_snapshots(
     }
     sort_pool_snapshots(&mut pools);
     let pools = apply_discovery_limit(pools, limit)?;
-    Ok(PoolDiscoveryReport { sources, pools })
+    Ok(PoolDiscoveryReport {
+        sources,
+        pools,
+        errors,
+    })
 }
 
 /// Full discovery pipeline with injectable Subgraph I/O (unit tests).
@@ -198,6 +212,7 @@ where
     Ok(PoolDiscoveryReport {
         sources: vec![source],
         pools,
+        errors: Vec::new(),
     })
 }
 
@@ -361,6 +376,9 @@ mod tests {
 
     fn loose_policy() -> ScreeningPolicy {
         ScreeningPolicy {
+            chains: vec![ChainName::Base],
+            lookback_hours: 24,
+            limit: 50,
             min_tvl_usd: 0.0,
             min_volume_usd: 0.0,
             min_pair_age_hours: 0.0,
@@ -482,6 +500,9 @@ mod tests {
         };
         let indexed = 1_000_u64;
         let policy = ScreeningPolicy {
+            chains: vec![ChainName::Base],
+            lookback_hours: 1,
+            limit: 1,
             min_tvl_usd: 5_000.0,
             min_volume_usd: 0.0,
             min_pair_age_hours: 0.0,
@@ -619,6 +640,43 @@ mod tests {
         .expect("merge");
         assert_eq!(report.pools[0].key.chain, ChainName::Ethereum);
         assert_eq!(report.sources.len(), 2);
+        assert!(report.errors.is_empty());
+    }
+
+    #[test]
+    fn merge_attaches_chain_errors() {
+        let tip = Utc.timestamp_opt(TIP, 0).unwrap();
+        let mut hour = sample_hour(
+            PoolKey {
+                chain: ChainName::Base,
+                protocol: DexProtocol::UniswapV3,
+                address: address!("0x0000000000000000000000000000000000000001"),
+            },
+            1.0,
+        );
+        hour.tvl_usd = 1_000.0;
+        let pools = aggregate_pool_hours(&[hour], TIP, TIP, 1).unwrap();
+        let report = merge_and_rank_snapshots_with_errors(
+            vec![SourceMetadata {
+                chain: ChainName::Base,
+                provider: "the_graph".into(),
+                subgraph_id: "a".into(),
+                deployment: "d".into(),
+                indexed_block: 1,
+                indexed_at: tip,
+                rpc_head_block: 1,
+            }],
+            pools,
+            10,
+            vec![crate::screening::ChainDiscoveryError {
+                chain: ChainName::Bnb,
+                message: "no allocations".into(),
+            }],
+        )
+        .expect("merge");
+        assert_eq!(report.pools.len(), 1);
+        assert_eq!(report.errors.len(), 1);
+        assert_eq!(report.errors[0].chain, ChainName::Bnb);
     }
 
     // --- RPC head acquisition ------------------------------------------------

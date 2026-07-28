@@ -71,11 +71,21 @@ pub struct SourceMetadata {
     pub rpc_head_block: u64,
 }
 
+/// Per-chain failure captured during multi-chain discovery (partial success).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+pub struct ChainDiscoveryError {
+    pub chain: ChainName,
+    pub message: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PoolDiscoveryReport {
     /// One entry per chain that completed discovery (single-chain: length 1).
     pub sources: Vec<SourceMetadata>,
     pub pools: Vec<PoolMarketSnapshot>,
+    /// Chains that failed when multiple were requested (empty on full success).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub errors: Vec<ChainDiscoveryError>,
 }
 
 #[cfg(test)]

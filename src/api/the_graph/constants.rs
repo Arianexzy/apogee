@@ -58,7 +58,11 @@ pub const ARBITRUM_MAX_INDEX_LAG_BLOCKS: u64 = 3_000;
 pub const ARBITRUM_SUBGRAPH_ID_ENV: &str = "ARBITRUM_UNISWAP_V3_SUBGRAPH_ID";
 
 /// Default BNB Chain Uniswap V3 Subgraph id (community deployment on The Graph).
-pub const DEFAULT_BNB_UNISWAP_V3_SUBGRAPH_ID: &str = "2uChMXCXdR5Dp97MLTXxN9ZicRvKxQR5qsYyVoV2ge7M";
+///
+/// Previous id `2uChMXCXdR5Dp97MLTXxN9ZicRvKxQR5qsYyVoV2ge7M` had no Network
+/// allocations (`subgraph not found: no allocations`). Override anytime with
+/// [`BNB_SUBGRAPH_ID_ENV`] if this deploy loses indexers.
+pub const DEFAULT_BNB_UNISWAP_V3_SUBGRAPH_ID: &str = "G5MUbSBM7Nsrm9tH2tGQUiAF4SZDGf2qeo1xPLYjKr7K";
 
 /// ~15 minutes at ~3s BNB blocks.
 pub const BNB_MAX_INDEX_LAG_BLOCKS: u64 = 300;

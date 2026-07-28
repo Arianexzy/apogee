@@ -90,28 +90,54 @@ apogee risk \
   --upper-price 0.07
 
 # Rank Uniswap V3 pools (read-only; needs RPC per chain + The Graph API key)
-apogee research pools --chain base
+apogee research pools
 apogee research pools --chain ethereum --chain arbitrum --limit 20
-apogee research pools --chain base --policy configs/screening/default.toml --json
+apogee research pools --policy configs/screening/default.toml --json
 ```
 
 ### Pool discovery (research)
 
 `research pools` is a **read-only** market screen over Uniswap V3 hourly Subgraph data. It does not open positions, recommend trades, or load a wallet.
 
+**One policy file owns session defaults.** Edit `configs/screening/default.toml` for chains, lookback, limit, and junk filters. CLI flags override only when you pass them.
+
 ```bash
-apogee research pools                          # default chain: base
-apogee research pools --chain base
-apogee research pools --chain ethereum --chain arbitrum --chain bnb
-apogee research pools --chain base --lookback-hours 24 --limit 20 --json
-apogee research pools --policy configs/screening/default.toml
+apogee research pools                                          # all defaults from policy file
+apogee research pools --policy configs/screening/default.toml  # same, explicit path
+apogee research pools --chain ethereum --chain arbitrum        # override chains only
+apogee research pools --limit 20 --lookback-hours 12 --json    # override run knobs
 ```
 
-Defaults: `--chain base`, `--lookback-hours 24`, `--limit 50`, `--policy configs/screening/default.toml`. Valid ranges: lookback `1–168`, limit `1–500` (rejected at parse time). Duplicate `--chain` values are rejected.
+Default policy path: `configs/screening/default.toml` (relative to cwd; use an absolute `--policy` path if the binary is not run from the repo). That file’s header lists every research-capable chain and the **exact lowercase spelling** to use. Shipped defaults include `lookback_hours = 24`, `limit = 50`, plus filter thresholds. Valid ranges: lookback `1–168`, limit `1–500`. Duplicate chains are rejected. Any `--chain` **replaces** the policy chain list for that run (does not append).
 
-**Requirements:** HTTP RPC for each selected chain and `THE_GRAPH_API_KEY`. No wallet or OKX credentials. Polygon is not a research source (positions only).
+**Research-capable chains** (exact spellings for `run.chains` and `--chain`):
 
-**Screening policy (TOML):** hard filters run after aggregation and before the display limit: min TVL, min window volume, min pair age, min transaction count, optional min volume/TVL ratio. Non-positive TVL is always dropped. Volume/tx floors are **window totals** for the chosen lookback — retune the policy when changing `--lookback-hours`. Edit the file rather than adding CLI threshold flags.
+| Spelling     | Network        |
+|--------------|----------------|
+| `arbitrum`   | Arbitrum One   |
+| `base`       | Base           |
+| `bnb`        | BNB Chain      |
+| `ethereum`   | Ethereum L1    |
+
+`polygon` is valid for positions/swaps but **not** for research (no Subgraph). Invalid names fail at policy load with this list in the error.
+
+**Requirements:** HTTP RPC for each selected chain and `THE_GRAPH_API_KEY`. No wallet or OKX credentials.
+
+**Screening policy (TOML):**
+
+```toml
+[run]
+# spellings: "arbitrum" | "base" | "bnb" | "ethereum"
+chains = ["base"]
+lookback_hours = 24
+limit = 50
+
+[filters]
+min_tvl_usd = 50000.0
+# ...
+```
+
+Hard filters run after aggregation and before the display limit: min TVL, min window volume, min pair age, min transaction count, optional min volume/TVL ratio. Non-positive TVL is always dropped. Volume/tx floors are **window totals** for `lookback_hours` — retune filters when you change lookback.
 
 **Metrics (ranking only, not investment advice):**
 
@@ -119,13 +145,13 @@ Defaults: `--chain base`, `--lookback-hours 24`, `--limit 50`, `--policy configs
 - `VOL/TVL` — window volume divided by latest TVL (`N/A` when TVL is not positive).
 - Sort order: gross APR descending (pools without APR last), then fees USD descending, then full pool key (chain, protocol, address).
 
-**Multi-chain:** one invocation can screen several chains. Each chain is discovered independently (RPC head + Subgraph freshness + hourly fetch + policy filter). Survivors are merged, sorted once, then limited globally. Failure on any selected chain fails the whole run.
+**Multi-chain:** one invocation can screen several chains. Each chain is discovered independently (RPC head + Subgraph freshness + hourly fetch + policy filter). Survivors are merged, sorted once, then limited globally. If some chains fail (missing RPC, dead Subgraph allocations, etc.) the command still prints successful chains, warns on stderr, and includes an `errors` array in `--json`. Exit is non-zero only when **every** selected chain fails. A single-chain run still hard-fails on error.
 
 **Indexed query window:** the lookback is built from the Subgraph’s indexed block timestamp: the current partial hour plus the preceding complete hours. It is an indexed hourly window, not a second-precise rolling wall-clock interval.
 
 **Subgraph freshness:** Apogee validates the RPC chain ID, reads the RPC head, and compares it to the Subgraph indexed block. Max lag is **per chain** (in chain blocks). There is no fallback to stale index data.
 
-**Supported research chains:** Base, Ethereum, Arbitrum, BNB. Subgraph ids are compiled defaults with optional env overrides (see Configuration).
+**Supported research chains:** Base, Ethereum, Arbitrum, BNB. Subgraph ids are compiled defaults with optional env overrides (see Configuration). **BNB** uses a community Graph Network deployment; if you see `subgraph not found: no allocations`, set `BNB_UNISWAP_V3_SUBGRAPH_ID` to another healthy Uniswap V3 BSC subgraph id (or drop `bnb` from `run.chains` until one is available).
 
 **Illustrative table output** (fabricated; not live market data):
 
