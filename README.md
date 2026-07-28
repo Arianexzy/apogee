@@ -6,7 +6,7 @@ Apogee is a Rust CLI for inspecting Uniswap V3 pools, managing concentrated-liqu
 
 ## Capabilities
 
-- Discover and rank Uniswap V3 pools on Base, Ethereum, Arbitrum, and BNB from indexed Subgraph data (read-only research, TOML policy filters).
+- Discover and rank Uniswap V3 pools on Base, Ethereum, Arbitrum, and BNB from indexed Subgraph data (`apogee screener`, TOML policy filters).
 - Inspect pool price, fee tier, liquidity, and tick spacing.
 - Open, collect, close, and burn Uniswap V3 positions.
 - Estimate uncollected fees and pre-trade downside risk.
@@ -108,7 +108,7 @@ apogee screener --chain ethereum --chain arbitrum        # override chains only
 apogee screener --limit 20 --lookback-hours 12 --json    # override run knobs
 ```
 
-Default policy path: `configs/screening/default.toml` (relative to cwd; use an absolute `--policy` path if the binary is not run from the repo). That file’s header lists every research-capable chain and the **exact lowercase spelling** to use. Shipped defaults include `lookback_hours = 24`, `limit = 50`, plus filter thresholds. Valid ranges: lookback `1–168`, limit `1–500`. Duplicate chains are rejected. Any `--chain` **replaces** the policy chain list for that run (does not append).
+Default policy path: `configs/screening/default.toml` (relative to cwd; use an absolute `--policy` path if the binary is not run from the repo). That file’s header lists every screener-capable chain and the **exact lowercase spelling** to use. Shipped defaults include `lookback_hours = 24`, `limit = 50`, plus filter thresholds. Valid ranges: lookback `1–168`, limit `1–500`. Duplicate chains are rejected. Any `--chain` **replaces** the policy chain list for that run (does not append).
 
 **Screener-capable chains** (exact spellings for `run.chains` and `--chain`):
 
@@ -119,7 +119,7 @@ Default policy path: `configs/screening/default.toml` (relative to cwd; use an a
 | `bnb`        | BNB Chain      |
 | `ethereum`   | Ethereum L1    |
 
-`polygon` is valid for positions/swaps but **not** for research (no Subgraph). Invalid names fail at policy load with this list in the error.
+`polygon` is valid for positions/swaps but **not** for the screener (no Subgraph). Invalid names fail at policy load with this list in the error.
 
 **Requirements:** HTTP RPC for each selected chain and `THE_GRAPH_API_KEY`. No wallet or OKX credentials.
 
@@ -151,7 +151,7 @@ Hard filters run after aggregation and before the display limit: min TVL, min wi
 
 **Subgraph freshness:** Apogee validates the RPC chain ID, reads the RPC head, and compares it to the Subgraph indexed block. Max lag is **per chain** (in chain blocks). There is no fallback to stale index data.
 
-**Supported research chains:** Base, Ethereum, Arbitrum, BNB. Subgraph ids are compiled defaults with optional env overrides (see Configuration). **BNB** uses a community Graph Network deployment; if you see `subgraph not found: no allocations`, set `BNB_UNISWAP_V3_SUBGRAPH_ID` to another healthy Uniswap V3 BSC subgraph id (or drop `bnb` from `run.chains` until one is available).
+**Supported screener chains:** Base, Ethereum, Arbitrum, BNB. Subgraph ids are compiled defaults with optional env overrides (see Configuration). **BNB** uses a community Graph Network deployment; if you see `subgraph not found: no allocations`, set `BNB_UNISWAP_V3_SUBGRAPH_ID` to another healthy Uniswap V3 BSC subgraph id (or drop `bnb` from `run.chains` until one is available).
 
 **Illustrative table output** (fabricated; not live market data):
 
@@ -169,7 +169,7 @@ Cross-check a row against live RPC state:
 apogee pool inspect --chain base --pool-address 0x...
 ```
 
-Token addresses and fee tiers should match. Tick, TVL, or liquidity may differ because `pool inspect` reads the current RPC head while research is pinned to the Subgraph’s indexed block (often slightly older).
+Token addresses and fee tiers should match. Tick, TVL, or liquidity may differ because `pool inspect` reads the current RPC head while the screener is pinned to the Subgraph’s indexed block (often slightly older).
 
 ### Positions
 
