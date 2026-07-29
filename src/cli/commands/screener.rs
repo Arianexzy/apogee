@@ -334,6 +334,7 @@ mod tests {
                     volume_tvl_ratio: Some(0.25025),
                     fees_tvl_ratio: Some(0.0015),
                     gross_fee_apr_percent: Some(54.75),
+                    composition: None,
                 },
             }],
         }

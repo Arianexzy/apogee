@@ -153,6 +153,7 @@ mod tests {
                 volume_tvl_ratio: if tvl > 0.0 { Some(volume / tvl) } else { None },
                 fees_tvl_ratio: if tvl > 0.0 { Some(10.0 / tvl) } else { None },
                 gross_fee_apr_percent: apr,
+                composition: None,
             },
         }
     }

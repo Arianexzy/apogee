@@ -4,12 +4,17 @@
 //! feed transaction builders.
 
 pub mod filter;
+pub mod flow;
 pub mod metrics;
 pub mod policy;
 pub mod service;
 pub mod types;
 
 pub use filter::filter_snapshots;
+pub use flow::{
+    MARKOUT_HORIZON_5M_SECS, MARKOUT_HORIZON_30M_SECS, MARKOUT_HORIZON_60M_SECS,
+    compute_flow_composition,
+};
 pub use metrics::{PoolSortBy, aggregate_pool_hours, sort_pool_snapshots};
 pub use policy::{
     DEFAULT_POLICY_PATH, EffectiveRun, RESEARCH_CHAIN_SPELLINGS, ScreeningPolicy,
@@ -20,6 +25,6 @@ pub use service::{
     merge_and_rank_snapshots, merge_and_rank_snapshots_with_errors, resolve_rpc_head,
 };
 pub use types::{
-    ChainDiscoveryError, DexProtocol, PoolDiscoveryReport, PoolKey, PoolMarketSnapshot,
-    PoolWindowMetrics, SourceMetadata, TokenMetadata,
+    ChainDiscoveryError, DexProtocol, FlowCompositionMetrics, HorizonMarkout, PoolDiscoveryReport,
+    PoolKey, PoolMarketSnapshot, PoolWindowMetrics, SourceMetadata, TokenMetadata,
 };

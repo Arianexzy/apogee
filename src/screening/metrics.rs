@@ -219,6 +219,7 @@ fn aggregate_group(
             volume_tvl_ratio,
             fees_tvl_ratio,
             gross_fee_apr_percent,
+            composition: None,
         },
     })
 }

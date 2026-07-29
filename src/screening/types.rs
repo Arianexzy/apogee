@@ -46,6 +46,44 @@ pub struct PoolWindowMetrics {
     /// Crude fee/TVL annualization for ranking — **not** expected LP return
     /// (excludes IL, LVR, range, gas, slippage, taxes). `None` when TVL ≤ 0.
     pub gross_fee_apr_percent: Option<f64>,
+    /// Flow-composition metrics from swap-level enrichment (`None` until enriched).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub composition: Option<FlowCompositionMetrics>,
+}
+
+/// Size-weighted markout at one horizon (Stages 1–3 of the plan formula).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct HorizonMarkout {
+    /// Size-weighted sum of per-swap fractional markout × USD size (Stage 3).
+    /// Positive ⇒ LP gained on average; negative ⇒ adverse selection.
+    pub pnl_usd: f64,
+    /// Size-weighted average markout in ticks (diagnostic / hour buckets).
+    pub ticks_avg: f64,
+    /// Number of swaps that contributed (had a strictly later horizon print).
+    pub scored_swaps: u64,
+}
+
+/// Pure flow-composition metrics for one pool window (Select enrichment).
+///
+/// Every field is `Option` / sparse so unavailability is never silent zero (R8).
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FlowCompositionMetrics {
+    /// 5-minute size-weighted markout, or `None` if unscorable.
+    pub markout_5m: Option<HorizonMarkout>,
+    /// 30-minute size-weighted markout (feeds net edge in U3).
+    pub markout_30m: Option<HorizonMarkout>,
+    /// 60-minute size-weighted markout, or `None` if unscorable.
+    pub markout_60m: Option<HorizonMarkout>,
+    /// `|net directional USD| / total USD` in `[0, 1]`, or `None` if total size is 0.
+    pub flow_imbalance: Option<f64>,
+    /// Distinct initiating addresses in the window.
+    pub distinct_origin_count: Option<u64>,
+    /// Swaps per distinct origin (total swaps / distinct count).
+    pub swaps_per_origin: Option<f64>,
+    /// Share of window USD volume from the single most active origin (`[0, 1]`).
+    pub top_origin_volume_share: Option<f64>,
+    /// 30m `pnl_usd` markout by UTC hour-of-day of the swap; `None` if no scored swaps that hour.
+    pub markout_pnl_usd_by_hour_utc: [Option<f64>; 24],
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -150,6 +188,7 @@ mod tests {
                 volume_tvl_ratio: Some(0.25),
                 fees_tvl_ratio: Some(0.0015),
                 gross_fee_apr_percent: Some(54.75),
+                composition: None,
             },
         };
 
