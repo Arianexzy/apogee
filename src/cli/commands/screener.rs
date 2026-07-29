@@ -1,6 +1,8 @@
 //! CLI for Uniswap V3 pool screening (`apogee screener`).
 
-use std::path::PathBuf;
+use std::fs::File;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 use clap::Args;
 use eyre::{Context, Result};
@@ -53,6 +55,13 @@ pub struct ScreenerArgs {
     /// Emit the full PoolDiscoveryReport as pretty JSON on stdout.
     #[arg(long, default_value_t = false)]
     json: bool,
+
+    /// Write ranked pools as CSV to this path (for spreadsheets).
+    ///
+    /// Same columns as the table view. Does not replace stdout: table or
+    /// `--json` still prints as usual; enrichment notes stay on stderr.
+    #[arg(long, value_name = "PATH")]
+    output: Option<PathBuf>,
 
     /// Rank pools by this metric (highest first). Default: apr.
     /// Possible values: apr, volume, fees-tvl, tvl, net-edge.
@@ -116,6 +125,13 @@ impl ScreenerArgs {
             self.sort_by,
             enrichment,
         )?;
+
+        if let Some(path) = &self.output {
+            write_pools_csv(path, &report).wrap_err_with(|| {
+                format!("failed to write screener CSV to {}", path.display())
+            })?;
+            eprintln!("wrote: {}", path.display());
+        }
 
         if self.json {
             print_json(&report)?;
@@ -228,6 +244,26 @@ fn ensure_any_sources(sources: &[SourceMetadata], errors: &[ChainDiscoveryError]
     eyre::bail!("pool discovery failed for all selected chains: {summary}");
 }
 
+/// Header cells shared by table and CSV export (column order is the contract).
+const POOL_ROW_HEADERS: &[&str] = &[
+    "CHAIN",
+    "POOL",
+    "PAIR",
+    "FEE",
+    "TVL_USD",
+    "VOLUME_USD",
+    "FEES_USD",
+    "TXS",
+    "VOL/TVL",
+    "FEES/TVL",
+    "GROSS_APR",
+    "NET_EDGE",
+    "MARKOUT_30M",
+    "IMBALANCE",
+    "ORIGINS",
+    "INDEXED_BLOCK",
+];
+
 fn print_json(report: &PoolDiscoveryReport) -> Result<()> {
     let json = serde_json::to_string_pretty(report).wrap_err("failed to serialize report JSON")?;
     println!("{json}");
@@ -235,9 +271,7 @@ fn print_json(report: &PoolDiscoveryReport) -> Result<()> {
 }
 
 fn print_table(report: &PoolDiscoveryReport) {
-    println!(
-        "CHAIN\tPOOL\tPAIR\tFEE\tTVL_USD\tVOLUME_USD\tFEES_USD\tTXS\tVOL/TVL\tFEES/TVL\tGROSS_APR\tNET_EDGE\tMARKOUT_30M\tIMBALANCE\tORIGINS\tINDEXED_BLOCK"
-    );
+    println!("{}", POOL_ROW_HEADERS.join("\t"));
     for pool in &report.pools {
         let indexed = indexed_block_for(&report.sources, pool.key.chain);
         println!("{}", format_table_row(pool, indexed));
@@ -246,6 +280,41 @@ fn print_table(report: &PoolDiscoveryReport) {
     eprintln!("{}", format_pools_count(report.pools.len()));
     if let Some(notes) = print_enrichment_notes(report) {
         eprintln!("{notes}");
+    }
+}
+
+/// Write ranked pools as a spreadsheet-friendly CSV (same columns as the table).
+fn write_pools_csv(path: &Path, report: &PoolDiscoveryReport) -> Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+        && !parent.exists()
+    {
+        std::fs::create_dir_all(parent)
+            .wrap_err_with(|| format!("failed to create directory {}", parent.display()))?;
+    }
+
+    let mut file = File::create(path)
+        .wrap_err_with(|| format!("failed to create {}", path.display()))?;
+    writeln!(file, "{}", POOL_ROW_HEADERS.join(",")).wrap_err("write CSV header")?;
+    for pool in &report.pools {
+        let indexed = indexed_block_for(&report.sources, pool.key.chain);
+        let line = pool_row_cells(pool, indexed)
+            .into_iter()
+            .map(|cell| csv_escape(&cell))
+            .collect::<Vec<_>>()
+            .join(",");
+        writeln!(file, "{line}").wrap_err("write CSV row")?;
+    }
+    file.flush().wrap_err("flush CSV")?;
+    Ok(())
+}
+
+/// RFC 4180-style field escape: quote when the value contains special chars.
+fn csv_escape(value: &str) -> String {
+    if value.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_string()
     }
 }
 
@@ -292,6 +361,11 @@ fn indexed_block_for(sources: &[SourceMetadata], chain: ChainName) -> u64 {
 }
 
 fn format_table_row(pool: &PoolMarketSnapshot, indexed_block: u64) -> String {
+    pool_row_cells(pool, indexed_block).join("\t")
+}
+
+/// One table/CSV row as ordered cell strings (see [`POOL_ROW_HEADERS`]).
+fn pool_row_cells(pool: &PoolMarketSnapshot, indexed_block: u64) -> Vec<String> {
     let pair = format!(
         "{}/{}",
         display_symbol(&pool.token0.symbol),
@@ -313,16 +387,15 @@ fn format_table_row(pool: &PoolMarketSnapshot, indexed_block: u64) -> String {
         .composition
         .as_ref()
         .and_then(|c| c.distinct_origin_count);
-    format!(
-        "{}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-        pool.key.chain,
-        pool.key.address,
+    vec![
+        pool.key.chain.to_string(),
+        pool.key.address.to_string(),
         pair,
         format_fee_percent(pool.fee_tier_ppm),
-        pool.metrics.tvl_usd,
-        pool.metrics.volume_usd,
-        pool.metrics.fees_usd,
-        pool.metrics.transaction_count,
+        format!("{:.2}", pool.metrics.tvl_usd),
+        format!("{:.2}", pool.metrics.volume_usd),
+        format!("{:.2}", pool.metrics.fees_usd),
+        pool.metrics.transaction_count.to_string(),
         format_optional_ratio(pool.metrics.volume_tvl_ratio, 4),
         format_optional_ratio(pool.metrics.fees_tvl_ratio, 6),
         format_optional_ratio(pool.metrics.gross_fee_apr_percent, 4),
@@ -330,8 +403,8 @@ fn format_table_row(pool: &PoolMarketSnapshot, indexed_block: u64) -> String {
         format_optional_ratio(markout_30m, 4),
         format_optional_ratio(imbalance, 4),
         format_optional_count(origins),
-        indexed_block,
-    )
+        indexed_block.to_string(),
+    ]
 }
 
 fn format_optional_count(value: Option<u64>) -> String {
@@ -505,10 +578,54 @@ mod tests {
                 assert!(args.limit.is_none());
                 assert_eq!(args.policy, PathBuf::from(DEFAULT_POLICY_PATH));
                 assert!(!args.json);
+                assert!(args.output.is_none());
                 assert_eq!(args.sort_by, PoolSortBy::Apr);
             }
             _ => panic!("expected screener"),
         }
+    }
+
+    #[test]
+    fn screener_parses_output_path() {
+        let cli = Cli::try_parse_from([
+            "apogee",
+            "screener",
+            "--output",
+            "out/pools.csv",
+        ])
+        .expect("parse");
+        match cli.command {
+            Commands::Screener(args) => {
+                assert_eq!(args.output.as_deref(), Some(Path::new("out/pools.csv")));
+            }
+            _ => panic!("expected screener"),
+        }
+    }
+
+    #[test]
+    fn write_pools_csv_matches_table_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pools.csv");
+        let report = sample_report();
+        write_pools_csv(&path, &report).expect("write");
+        let text = std::fs::read_to_string(&path).expect("read");
+        let mut lines = text.lines();
+        let header = lines.next().expect("header");
+        assert_eq!(header, POOL_ROW_HEADERS.join(","));
+        let row = lines.next().expect("data row");
+        assert!(row.contains("base"));
+        assert!(row.contains("USDC/WETH"));
+        assert!(row.contains("0.30%"));
+        assert!(row.contains("99"));
+        assert!(row.contains("N/A"));
+        assert!(lines.next().is_none());
+    }
+
+    #[test]
+    fn csv_escape_quotes_special_fields() {
+        assert_eq!(csv_escape("plain"), "plain");
+        assert_eq!(csv_escape("a,b"), "\"a,b\"");
+        assert_eq!(csv_escape("say \"hi\""), "\"say \"\"hi\"\"\"");
     }
 
     #[test]
