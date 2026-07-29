@@ -120,7 +120,7 @@ apogee screener --limit 20 --lookback-hours 12 --json    # override run knobs
 apogee screener --sort-by volume                         # rank by window volume (default: apr)
 ```
 
-`--sort-by` values: `apr` (default), `volume`, `fees-tvl`, `tvl` (always highest first).
+`--sort-by` values: `apr` (default until a passing net-edge validation), `volume`, `fees-tvl`, `tvl`, `net-edge` (always highest first). Net edge is selectable now; the shipped default sort stays `apr` until `apogee learn validate` reports net edge outranking gross APR (R6 two-stage landing).
 
 Default policy path: `configs/screening/default.toml` (relative to cwd; use an absolute `--policy` path if the binary is not run from the repo). That file’s header lists every screener-capable chain and the **exact lowercase spelling** to use. Shipped defaults include `lookback_hours = 24`, `limit = 500`, plus filter thresholds. Valid ranges: lookback `1–168`, limit `1–500`. Duplicate chains are rejected. Any `--chain` **replaces** the policy chain list for that run (does not append).
 
@@ -149,7 +149,8 @@ limit = 500
 [filters]
 min_tvl_usd = 50000.0
 max_tvl_usd = 10000000.0          # optional: drop mega-pools
-min_gross_fee_apr_percent = 50.0  # optional: drop low-edge majors/stables
+min_gross_fee_apr_percent = 50.0  # optional: drop low-edge majors/stables (kept pre-validation)
+min_net_edge_rate = 0.0           # optional: post-enrichment floor on (fees+markout)/tvl
 # min_fees_tvl_ratio = 0.001      # optional: non-annualized fees/TVL floor
 # ...
 ```
@@ -158,15 +159,17 @@ Hard filters run after aggregation and before the display limit:
 
 - **Junk floors:** min TVL, min window volume, min pair age, min txs, optional min volume/TVL  
 - **Edge floors:** optional max TVL, min gross fee APR, min fees/TVL (kill low-pay oceans / sleepy majors without token lists)
+- **Net-edge floor** (`min_net_edge_rate`): window rate `(fees_usd + 30m markout PnL) / tvl_usd`, not APR percent. Applied **after** swap-level enrichment; only pools with a **finite attached** net-edge rate are gated. Pools without composition (not enriched, non-Base, fetch failure) are **not** dropped. Omit the key to disable. Shipped starter `0.0` means attached rates must be at least zero (fees cover estimated markout PnL).
 
 Non-positive TVL is always dropped. Volume/tx and fee-edge gates are **window totals** for `lookback_hours` — retune when you change lookback. `GROSS_APR` is annualized fees/TVL; `FEES/TVL` is the same fee intensity **before** annualization.
 
 **Metrics (ranking only, not investment advice):**
 
 - `GROSS_APR` / `gross_fee_apr_percent` — fee over latest TVL, annualized for the lookback (`× (24 / lookback_hours) × 365 × 100`). Crude fee/TVL screen — **not** expected LP return (excludes IL, LVR, range, gas, slippage, taxes).
+- `NET_EDGE` / `net_edge_rate` — `(fees_usd + markout_30m.pnl_usd) / tvl_usd` when composition is available (`N/A` otherwise). Selectable via `--sort-by net-edge`; default sort remains APR until validation flips it.
 - `FEES/TVL` / `fees_tvl_ratio` — window `fees_usd / tvl_usd` (non-annualized).
 - `VOL/TVL` — window volume divided by latest TVL (`N/A` when TVL is not positive).
-- Sort order: gross APR descending (pools without APR last), then fees USD descending, then full pool key (chain, protocol, address).
+- Sort order (default): gross APR descending (pools without APR last), then fees USD descending, then full pool key (chain, protocol, address).
 
 **Multi-chain:** one invocation can screen several chains. Each chain is discovered independently (RPC head + Subgraph freshness + hourly fetch + policy filter). Survivors are merged, sorted once, then limited globally. If some chains fail (missing RPC, dead Subgraph allocations, etc.) the command still prints successful chains, warns on stderr, and includes an `errors` array in `--json`. Exit is non-zero only when **every** selected chain fails. A single-chain run still hard-fails on error.
 

@@ -2,7 +2,10 @@
 
 use chrono::{DateTime, Utc};
 
-use crate::screening::{policy::ScreeningPolicy, types::PoolMarketSnapshot};
+use crate::screening::{
+    policy::ScreeningPolicy,
+    types::{PoolMarketSnapshot, PoolWindowMetrics},
+};
 
 /// Keep only snapshots that pass hard screening gates.
 ///
@@ -92,7 +95,28 @@ fn passes_policy(
         return false;
     }
 
+    // Note: `min_net_edge_rate` is **not** applied here. Composition/net edge
+    // exist only after swap enrichment (U4). Use [`passes_min_net_edge`] then.
+
     true
+}
+
+/// Post-enrichment net-edge floor. Call after enrichment attempts attach rates.
+///
+/// - `min == None` → always passes (no floor).
+/// - `min == Some(floor)` → **only** finite attached rates are gated (`rate >= floor`).
+///   Missing `net_edge_rate` (**None**) **passes** so unenriched pools (cap leftovers,
+///   non-Base, fetch failure, unscorable 30m) are not wiped — plan U4 acceptance.
+///   Finite rates below the floor fail; non-finite `Some` fails.
+#[must_use]
+pub fn passes_min_net_edge(metrics: &PoolWindowMetrics, min: Option<f64>) -> bool {
+    match min {
+        None => true,
+        Some(floor) => match metrics.net_edge_rate {
+            None => true,
+            Some(rate) => rate.is_finite() && rate >= floor,
+        },
+    }
 }
 
 fn pair_age_hours(created_at: DateTime<Utc>, indexed_at: DateTime<Utc>) -> f64 {
@@ -154,6 +178,7 @@ mod tests {
                 fees_tvl_ratio: if tvl > 0.0 { Some(10.0 / tvl) } else { None },
                 gross_fee_apr_percent: apr,
                 composition: None,
+                net_edge_rate: None,
             },
         }
     }
@@ -280,6 +305,38 @@ mod tests {
             )
             .len(),
             1
+        );
+    }
+
+    #[test]
+    fn passes_min_net_edge_helper_post_enrichment_only() {
+        let mut m = snap(100.0, 10.0, 1, Utc::now(), Some(1.0)).metrics;
+        assert!(passes_min_net_edge(&m, None));
+        // Missing rate: pass-through (unenriched / unscorable keep their seat).
+        assert!(passes_min_net_edge(&m, Some(0.0)));
+        m.net_edge_rate = Some(0.0);
+        assert!(passes_min_net_edge(&m, Some(0.0)));
+        assert!(!passes_min_net_edge(&m, Some(0.01)));
+        m.net_edge_rate = Some(-0.05);
+        assert!(!passes_min_net_edge(&m, Some(0.0)));
+        m.net_edge_rate = Some(0.05);
+        assert!(passes_min_net_edge(&m, Some(0.0)));
+        m.net_edge_rate = Some(f64::NAN);
+        assert!(!passes_min_net_edge(&m, Some(0.0)));
+        // Pre-enrichment passes_policy must not use min_net_edge_rate even if set.
+        let indexed = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
+        let created = Utc.with_ymd_and_hms(2026, 1, 1, 0, 0, 0).unwrap();
+        let mut policy = ScreeningPolicy::test_filters(0.0, 0.0, 0.0, 0, None);
+        policy.min_net_edge_rate = Some(0.0);
+        assert_eq!(
+            filter_snapshots(
+                &policy,
+                &[snap(100_000.0, 100.0, 10, created, Some(50.0))],
+                indexed
+            )
+            .len(),
+            1,
+            "unenriched snapshots still pass pre-filter when only min_net_edge is set"
         );
     }
 

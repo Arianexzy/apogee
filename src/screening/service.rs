@@ -391,6 +391,7 @@ mod tests {
             max_tvl_usd: None,
             min_gross_fee_apr_percent: None,
             min_fees_tvl_ratio: None,
+            min_net_edge_rate: None,
         }
     }
 
@@ -523,6 +524,7 @@ mod tests {
             max_tvl_usd: None,
             min_gross_fee_apr_percent: None,
             min_fees_tvl_ratio: None,
+            min_net_edge_rate: None,
         };
 
         let report = discover_pools_with(

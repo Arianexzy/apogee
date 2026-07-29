@@ -57,7 +57,15 @@ min_transaction_count = 25
 # --- Edge floors (drop low-pay majors / stables-like yield) ---
 # Gross fee APR is annualized fees/TVL for ranking only — not expected LP return.
 # Starter for "fast cash" bias; lower if the list is empty.
+# Kept until a passing `apogee learn validate` flips default sort to net-edge
+# (R6/R7 two-stage landing); then this floor is removed from shipped defaults.
 min_gross_fee_apr_percent = 50.0
+
+# Net-edge floor: window rate (fees + 30m markout PnL) / TVL — not APR percent.
+# 0.0 means fees must at least cover estimated markout PnL when composition is
+# present. Applied **after** swap enrichment (not in junk filters). Omit the key
+# in a custom policy to disable. Retune after the first validation run.
+min_net_edge_rate = 0.0
 
 # Optional: minimum non-annualized fees_usd/tvl_usd over the window.
 # Roughly related to APR: for 24h lookback, fees/tvl ≈ APR% / (365 * 100).

@@ -27,9 +27,13 @@ use crate::{
 };
 
 /// Primary ranking key for pool leaderboards (CLI `--sort-by`).
+///
+/// Default remains gross APR until a passing `learn validate` flips the shipped
+/// default to [`PoolSortBy::NetEdge`] (R6 two-stage landing). Net edge is
+/// selectable now via `--sort-by net-edge`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum, Default)]
 pub enum PoolSortBy {
-    /// Gross fee APR percent (annualized fees/TVL). Default.
+    /// Gross fee APR percent (annualized fees/TVL). Default (pre-validation).
     #[default]
     Apr,
     /// Window volume USD.
@@ -39,6 +43,9 @@ pub enum PoolSortBy {
     FeesTvl,
     /// Latest TVL USD.
     Tvl,
+    /// Net edge rate `(fees + markout_30m.pnl) / tvl` (U3 Stage 4).
+    #[value(name = "net-edge")]
+    NetEdge,
 }
 
 /// Aggregate hourly rows into market snapshots for one indexed lookback window.
@@ -220,6 +227,7 @@ fn aggregate_group(
             fees_tvl_ratio,
             gross_fee_apr_percent,
             composition: None,
+            net_edge_rate: None,
         },
     })
 }
@@ -310,6 +318,38 @@ fn gross_fee_apr_percent(fees_usd: f64, tvl_usd: f64, lookback_hours: u32) -> Re
     Ok(Some(apr))
 }
 
+/// Stage 4 net-edge rate: `(fees_usd + markout_30m.pnl_usd) / tvl_usd`.
+///
+/// Returns `None` when TVL is not positive, any input is non-finite, or 30m
+/// markout PnL is unavailable (R8 — never invent a neutral zero markout).
+/// A finite rate of `0.0` is allowed when fees exactly offset markout PnL.
+#[must_use]
+pub fn compute_net_edge_rate(
+    fees_usd: f64,
+    tvl_usd: f64,
+    markout_30m_pnl_usd: Option<f64>,
+) -> Option<f64> {
+    let pnl = markout_30m_pnl_usd?;
+    if tvl_usd <= 0.0 {
+        return None;
+    }
+    if !fees_usd.is_finite() || !tvl_usd.is_finite() || !pnl.is_finite() {
+        return None;
+    }
+    let rate = (fees_usd + pnl) / tvl_usd;
+    if rate.is_finite() { Some(rate) } else { None }
+}
+
+/// Set [`PoolWindowMetrics::net_edge_rate`] from fees, TVL, and composition.
+pub fn attach_net_edge_rate(metrics: &mut crate::screening::types::PoolWindowMetrics) {
+    let pnl = metrics
+        .composition
+        .as_ref()
+        .and_then(|c| c.markout_30m.as_ref())
+        .map(|h| h.pnl_usd);
+    metrics.net_edge_rate = compute_net_edge_rate(metrics.fees_usd, metrics.tvl_usd, pnl);
+}
+
 /// Deterministic leaderboard ordering for `sort_by` (see module docs).
 pub fn sort_pool_snapshots(pools: &mut [PoolMarketSnapshot], sort_by: PoolSortBy) {
     pools.sort_by(|a, b| {
@@ -325,6 +365,10 @@ pub fn sort_pool_snapshots(pools: &mut [PoolMarketSnapshot], sort_by: PoolSortBy
                     .then_with(|| b.metrics.fees_usd.total_cmp(&a.metrics.fees_usd))
             }
             PoolSortBy::Tvl => b.metrics.tvl_usd.total_cmp(&a.metrics.tvl_usd),
+            PoolSortBy::NetEdge => {
+                cmp_optional_f64_desc(a.metrics.net_edge_rate, b.metrics.net_edge_rate)
+                    .then_with(|| b.metrics.fees_usd.total_cmp(&a.metrics.fees_usd))
+            }
         };
         primary.then_with(|| a.key.cmp(&b.key))
     });
@@ -610,6 +654,122 @@ mod tests {
         let mut out = aggregate_pool_hours(&rows, start, end, 1).expect("agg");
         sort_pool_snapshots(&mut out, PoolSortBy::FeesTvl);
         assert_eq!(out[0].key.address, b.address);
+    }
+
+    #[test]
+    fn default_sort_remains_apr_not_net_edge() {
+        assert_eq!(PoolSortBy::default(), PoolSortBy::Apr);
+    }
+
+    #[test]
+    fn net_edge_rate_stage_four_formula() {
+        // (100 + (-20)) / 1000 = 0.08
+        assert!((compute_net_edge_rate(100.0, 1_000.0, Some(-20.0)).unwrap() - 0.08).abs() < 1e-12);
+        // Negative markout lowers rate vs fees-only fees/tvl = 0.1
+        let with_adverse = compute_net_edge_rate(100.0, 1_000.0, Some(-50.0)).unwrap();
+        let fees_only = 100.0 / 1_000.0;
+        assert!(with_adverse < fees_only);
+        // Positive markout raises rate
+        let with_favorable = compute_net_edge_rate(100.0, 1_000.0, Some(50.0)).unwrap();
+        assert!(with_favorable > fees_only);
+        // Exact offset → Some(0.0), not None
+        assert_eq!(
+            compute_net_edge_rate(100.0, 1_000.0, Some(-100.0)),
+            Some(0.0)
+        );
+        // Missing markout / non-positive TVL
+        assert!(compute_net_edge_rate(100.0, 1_000.0, None).is_none());
+        assert!(compute_net_edge_rate(100.0, 0.0, Some(1.0)).is_none());
+        assert!(compute_net_edge_rate(100.0, -1.0, Some(1.0)).is_none());
+        assert!(compute_net_edge_rate(f64::NAN, 1_000.0, Some(1.0)).is_none());
+    }
+
+    #[test]
+    fn attach_net_edge_requires_30m_not_only_5m() {
+        use crate::screening::types::{FlowCompositionMetrics, HorizonMarkout};
+
+        let (start, end) = window_bounds(TIP, 1);
+        let key = pool_key(address!("0x00000000000000000000000000000000000000aa"));
+        let mut out =
+            aggregate_pool_hours(&[hour(key, end, 1_000.0, 0.0, 100.0, 0, 0)], start, end, 1)
+                .expect("agg");
+        let m = &mut out[0].metrics;
+        m.composition = Some(FlowCompositionMetrics {
+            markout_5m: Some(HorizonMarkout {
+                pnl_usd: 1.0,
+                ticks_avg: 1.0,
+                scored_swaps: 1,
+            }),
+            markout_30m: None,
+            markout_60m: None,
+            flow_imbalance: None,
+            distinct_origin_count: None,
+            swaps_per_origin: None,
+            top_origin_volume_share: None,
+            markout_pnl_usd_by_hour_utc: [None; 24],
+        });
+        attach_net_edge_rate(m);
+        assert!(m.net_edge_rate.is_none());
+
+        m.composition.as_mut().unwrap().markout_30m = Some(HorizonMarkout {
+            pnl_usd: -10.0,
+            ticks_avg: -1.0,
+            scored_swaps: 2,
+        });
+        attach_net_edge_rate(m);
+        assert!((m.net_edge_rate.unwrap() - (100.0 + (-10.0)) / 1_000.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn sort_by_net_edge_defined_before_none_then_fees_then_key() {
+        let low_key = pool_key(address!("0x0000000000000000000000000000000000000001"));
+        let high_key = pool_key(address!("0x0000000000000000000000000000000000000002"));
+        let none_key = pool_key(address!("0x0000000000000000000000000000000000000003"));
+        // Equal net edge, unequal fees → higher fees first (fees secondary).
+        let fees_hi = pool_key(address!("0x0000000000000000000000000000000000000004"));
+        let fees_lo = pool_key(address!("0x0000000000000000000000000000000000000005"));
+        // Equal net edge, equal fees → PoolKey only.
+        let key_a = pool_key(address!("0x0000000000000000000000000000000000000006"));
+        let key_b = pool_key(address!("0x0000000000000000000000000000000000000007"));
+        let (start, end) = window_bounds(TIP, 1);
+        let rows = [
+            hour(low_key, end, 1_000.0, 0.0, 10.0, 0, 0),
+            hour(high_key, end, 1_000.0, 0.0, 10.0, 0, 0),
+            hour(none_key, end, 1_000.0, 0.0, 99.0, 0, 0),
+            hour(fees_lo, end, 1_000.0, 0.0, 10.0, 0, 0),
+            hour(fees_hi, end, 1_000.0, 0.0, 10.0, 0, 0),
+            hour(key_b, end, 1_000.0, 0.0, 10.0, 0, 0),
+            hour(key_a, end, 1_000.0, 0.0, 10.0, 0, 0),
+        ];
+        let mut out = aggregate_pool_hours(&rows, start, end, 1).expect("agg");
+        for s in &mut out {
+            let (rate, fees) = if s.key.address == high_key.address {
+                (Some(0.05), 10.0)
+            } else if s.key.address == low_key.address {
+                (Some(0.01), 10.0)
+            } else if s.key.address == none_key.address {
+                (None, 99.0)
+            } else if s.key.address == fees_hi.address {
+                (Some(0.02), 80.0)
+            } else if s.key.address == fees_lo.address {
+                (Some(0.02), 20.0)
+            } else {
+                // key_a / key_b
+                (Some(0.02), 50.0)
+            };
+            s.metrics.net_edge_rate = rate;
+            s.metrics.fees_usd = fees;
+        }
+        sort_pool_snapshots(&mut out, PoolSortBy::NetEdge);
+        assert_eq!(out[0].key.address, high_key.address);
+        // Equal net-edge 0.02: fees_hi (80) before fees_lo (20), then key_a before key_b
+        assert_eq!(out[1].key.address, fees_hi.address);
+        assert_eq!(out[2].key.address, key_a.address);
+        assert_eq!(out[3].key.address, key_b.address);
+        assert_eq!(out[4].key.address, fees_lo.address);
+        assert_eq!(out[5].key.address, low_key.address);
+        assert_eq!(out[6].key.address, none_key.address);
+        assert!(out[6].metrics.net_edge_rate.is_none());
     }
 
     #[test]

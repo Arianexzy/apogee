@@ -52,7 +52,12 @@ pub struct ScreeningPolicy {
     pub min_gross_fee_apr_percent: Option<f64>,
     /// Optional floor on window `fees_usd / tvl_usd`. `None` = no min.
     pub min_fees_tvl_ratio: Option<f64>,
+    /// Optional floor on net-edge rate `(fees + markout_30m.pnl) / tvl`.
+    /// Window rate, not APR percent. Applied **after** composition enrichment
+    /// (U4); `None` = no net-edge floor.
+    pub min_net_edge_rate: Option<f64>,
 }
+
 
 /// Filter-only defaults when optional `[filters]` keys are omitted.
 ///
@@ -67,6 +72,7 @@ struct FilterDefaults {
     max_tvl_usd: Option<f64>,
     min_gross_fee_apr_percent: Option<f64>,
     min_fees_tvl_ratio: Option<f64>,
+    min_net_edge_rate: Option<f64>,
 }
 
 fn default_filters() -> FilterDefaults {
@@ -79,6 +85,7 @@ fn default_filters() -> FilterDefaults {
         max_tvl_usd: None,
         min_gross_fee_apr_percent: None,
         min_fees_tvl_ratio: None,
+        min_net_edge_rate: None,
     }
 }
 
@@ -106,6 +113,7 @@ struct FiltersSection {
     max_tvl_usd: Option<f64>,
     min_gross_fee_apr_percent: Option<f64>,
     min_fees_tvl_ratio: Option<f64>,
+    min_net_edge_rate: Option<f64>,
 }
 
 impl ScreeningPolicy {
@@ -148,6 +156,7 @@ impl ScreeningPolicy {
             max_tvl_usd: f.max_tvl_usd.or(d.max_tvl_usd),
             min_gross_fee_apr_percent: f.min_gross_fee_apr_percent.or(d.min_gross_fee_apr_percent),
             min_fees_tvl_ratio: f.min_fees_tvl_ratio.or(d.min_fees_tvl_ratio),
+            min_net_edge_rate: f.min_net_edge_rate.or(d.min_net_edge_rate),
         };
         policy.validate()?;
         Ok(policy)
@@ -195,6 +204,13 @@ impl ScreeningPolicy {
                     eyre::bail!("{name} must be >= 0");
                 }
             }
+        }
+        // Net-edge floor is a window rate that may be negative in custom policies;
+        // only require finite when set. Shipped starter is 0.0.
+        if let Some(v) = self.min_net_edge_rate
+            && !v.is_finite()
+        {
+            eyre::bail!("min_net_edge_rate must be finite");
         }
         if let (min, Some(max)) = (self.min_tvl_usd, self.max_tvl_usd)
             && min > max
@@ -341,6 +357,7 @@ impl ScreeningPolicy {
             max_tvl_usd: None,
             min_gross_fee_apr_percent: None,
             min_fees_tvl_ratio: None,
+            min_net_edge_rate: None,
         }
     }
 }
@@ -541,12 +558,52 @@ limit = 50
 max_tvl_usd = 5000000
 min_gross_fee_apr_percent = 40
 min_fees_tvl_ratio = 0.002
+min_net_edge_rate = 0.0
 "#,
         )
         .expect("load");
         assert_eq!(policy.max_tvl_usd, Some(5_000_000.0));
         assert_eq!(policy.min_gross_fee_apr_percent, Some(40.0));
         assert_eq!(policy.min_fees_tvl_ratio, Some(0.002));
+        assert_eq!(policy.min_net_edge_rate, Some(0.0));
+    }
+
+    #[test]
+    fn omit_min_net_edge_rate_means_no_floor() {
+        let policy = ScreeningPolicy::from_toml_str(
+            r#"
+[run]
+chains = ["base"]
+lookback_hours = 24
+limit = 50
+"#,
+        )
+        .expect("load");
+        assert_eq!(policy.min_net_edge_rate, None);
+    }
+
+    #[test]
+    fn rejects_non_finite_min_net_edge_rate() {
+        let err = ScreeningPolicy::from_toml_str(
+            r#"
+[run]
+chains = ["base"]
+lookback_hours = 24
+limit = 50
+
+[filters]
+min_net_edge_rate = nan
+"#,
+        )
+        .expect_err("nan");
+        assert!(format!("{err:#}").contains("min_net_edge_rate"));
+    }
+
+    #[test]
+    fn shipped_default_toml_has_net_edge_and_apr_floor() {
+        let policy = ScreeningPolicy::from_path("configs/screening/default.toml").expect("default");
+        assert_eq!(policy.min_net_edge_rate, Some(0.0));
+        assert_eq!(policy.min_gross_fee_apr_percent, Some(50.0));
     }
 
     #[test]

@@ -54,7 +54,7 @@ pub struct ScreenerArgs {
     json: bool,
 
     /// Rank pools by this metric (highest first). Default: apr.
-    /// Possible values: apr, volume, fees-tvl, tvl.
+    /// Possible values: apr, volume, fees-tvl, tvl, net-edge.
     #[arg(long, value_enum, default_value_t = PoolSortBy::Apr)]
     sort_by: PoolSortBy,
 }
@@ -335,6 +335,7 @@ mod tests {
                     fees_tvl_ratio: Some(0.0015),
                     gross_fee_apr_percent: Some(54.75),
                     composition: None,
+                    net_edge_rate: None,
                 },
             }],
         }

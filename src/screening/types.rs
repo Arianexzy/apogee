@@ -49,6 +49,10 @@ pub struct PoolWindowMetrics {
     /// Flow-composition metrics from swap-level enrichment (`None` until enriched).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub composition: Option<FlowCompositionMetrics>,
+    /// Window net-edge rate: `(fees_usd + markout_30m.pnl_usd) / tvl_usd` (Stage 4).
+    /// `None` until 30m composition markout is available and TVL is positive.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub net_edge_rate: Option<f64>,
 }
 
 /// Size-weighted markout at one horizon (Stages 1–3 of the plan formula).
@@ -117,6 +121,7 @@ pub struct ChainDiscoveryError {
     pub chain: ChainName,
     pub message: String,
 }
+
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PoolDiscoveryReport {
@@ -189,6 +194,7 @@ mod tests {
                 fees_tvl_ratio: Some(0.0015),
                 gross_fee_apr_percent: Some(54.75),
                 composition: None,
+                net_edge_rate: None,
             },
         };
 
