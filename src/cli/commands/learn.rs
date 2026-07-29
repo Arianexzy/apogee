@@ -5,6 +5,8 @@ use eyre::Result;
 
 use crate::learn::store::LearnStore;
 use crate::learn::types::{ClosedRecord, OpenedRecord, TradeEvent};
+use crate::learn::validate::run_validate;
+use crate::screening::DEFAULT_POLICY_PATH;
 
 #[derive(Debug, Subcommand)]
 pub enum LearnCommands {
@@ -20,13 +22,27 @@ pub enum LearnCommands {
         #[arg(long)]
         json: bool,
     },
+    /// Retrospective net-edge vs APR ranking check on Base history (read-only).
+    ///
+    /// Walks a fixed ±5% reference range through a later 24h window and reports
+    /// Spearman correlation of net-edge and gross APR against that outcome.
+    /// Edge gates are disabled for the candidate screen (R12 integrity). No
+    /// wallet, signing, or position is used.
+    Validate {
+        /// Screening policy for junk floors (edge gates ignored). Default: shipped policy.
+        #[arg(long, default_value = DEFAULT_POLICY_PATH)]
+        policy: String,
+        /// Emit JSON report on stdout.
+        #[arg(long)]
+        json: bool,
+    },
 }
 
 impl LearnCommands {
-    pub fn handle(self) -> Result<()> {
-        let store = LearnStore::from_env_or_default();
+    pub async fn handle(self) -> Result<()> {
         match self {
             Self::List { all, json } => {
+                let store = LearnStore::from_env_or_default();
                 let events = list_events_for_flags(&store, all)?;
                 if json {
                     println!("{}", serde_json::to_string_pretty(&events)?);
@@ -41,9 +57,13 @@ impl LearnCommands {
                         &events,
                     );
                 }
+                Ok(())
+            }
+            Self::Validate { policy, json } => {
+                run_validate(&policy, json).await?;
+                Ok(())
             }
         }
-        Ok(())
     }
 }
 
@@ -109,6 +129,9 @@ fn format_closed(record: &ClosedRecord) -> String {
 mod tests {
     use super::*;
     use crate::learn::types::trade_id;
+    use clap::Parser;
+
+    use crate::cli::app::Cli;
 
     fn sample_opened() -> OpenedRecord {
         OpenedRecord {
@@ -153,9 +176,10 @@ mod tests {
 
         let events = list_events_for_flags(&store, false).unwrap();
         assert_eq!(events.len(), 1);
-        let json = serde_json::to_string(&events).unwrap();
-        assert!(json.contains("\"event\":\"closed\""));
-        assert!(!json.contains("\"event\":\"opened\""));
+        let json = serde_json::to_string_pretty(&events).unwrap();
+        // pretty JSON inserts a space after ':'
+        assert!(json.contains("\"event\": \"closed\"") || json.contains("\"event\":\"closed\""));
+        assert!(!json.contains("\"event\": \"opened\"") && !json.contains("\"event\":\"opened\""));
     }
 
     #[test]
@@ -167,8 +191,35 @@ mod tests {
 
         let events = list_events_for_flags(&store, true).unwrap();
         assert_eq!(events.len(), 2);
-        let json = serde_json::to_string(&events).unwrap();
-        assert!(json.contains("\"event\":\"opened\""));
-        assert!(json.contains("\"event\":\"closed\""));
+        let json = serde_json::to_string_pretty(&events).unwrap();
+        assert!(json.contains("\"event\": \"opened\"") || json.contains("\"event\":\"opened\""));
+        assert!(json.contains("\"event\": \"closed\"") || json.contains("\"event\":\"closed\""));
+    }
+
+    #[test]
+    fn validate_subcommand_parses() {
+        let cli = Cli::try_parse_from(["apogee", "learn", "validate"]).expect("parse");
+        match cli.command {
+            crate::cli::app::Commands::Learn(LearnCommands::Validate { policy, json }) => {
+                assert_eq!(policy, DEFAULT_POLICY_PATH);
+                assert!(!json);
+            }
+            _ => panic!("expected learn validate"),
+        }
+        let cli = Cli::try_parse_from([
+            "apogee",
+            "learn",
+            "validate",
+            "--json",
+            "--policy",
+            "configs/screening/default.toml",
+        ])
+        .expect("parse");
+        match cli.command {
+            crate::cli::app::Commands::Learn(LearnCommands::Validate { json, .. }) => {
+                assert!(json);
+            }
+            _ => panic!("expected learn validate"),
+        }
     }
 }

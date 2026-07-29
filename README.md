@@ -12,7 +12,7 @@ Apogee’s fee-harvest product is a closed loop of three stages:
 |-------|------|---------------------|
 | **Select** | Rank and filter pools worth considering (read-only screen; later research/scoring stays here) | `apogee screener` |
 | **Operate** | Open, size/risk, manage/monitor, and close positions and strategies | `apogee position …`, `apogee strategy …`, `apogee risk …`, swaps |
-| **Learn** | Record open/close outcomes for later comparison (analysis that feeds Select is future work) | `apogee learn list` |
+| **Learn** | Record open/close outcomes for later comparison; retrospective net-edge validation | `apogee learn list`, `apogee learn validate` |
 
 **Loop:** Select surfaces candidates → Operate runs the position → Learn records the outcome → (later) Learn may bias Select.
 
@@ -22,7 +22,7 @@ Agent and contributor layout guidance lives in [`AGENTS.md`](AGENTS.md) (stage m
 
 - **Select:** Discover and rank Uniswap V3 pools on Base, Ethereum, Arbitrum, and BNB from indexed Subgraph data (`apogee screener`, TOML policy filters).
 - **Operate:** Inspect pool price, fee tier, liquidity, and tick spacing; open, collect, close, and burn Uniswap V3 positions; estimate uncollected fees and pre-trade downside risk; route exact or whole-balance swaps through OKX; run static-active, static-inactive, and dynamic strategies.
-- **Learn:** Record position open/close outcomes to a local trade ledger (`apogee learn list`).
+- **Learn:** Record position open/close outcomes to a local trade ledger (`apogee learn list`); retrospective net-edge validation (`apogee learn validate`).
 - Create and manage encrypted Alloy keystores.
 
 ## Install
@@ -254,9 +254,14 @@ apogee learn list            # closed trades with outcome snapshot
 apogee learn list --all      # include open events
 apogee learn list --json     # JSON array of tagged TradeEvent objects
 apogee learn list --all --json
+
+apogee learn validate        # Base-only retrospective: net-edge vs APR vs reference walk
+apogee learn validate --json
 ```
 
-`--json` always emits a JSON array of tagged events (`"event": "opened" | "closed"`). Without `--all`, only closed events are included.
+`--json` on `list` always emits a JSON array of tagged events (`"event": "opened" | "closed"`). Without `--all`, only closed events are included.
+
+**`learn validate`** (read-only, Base only) scores pools by walking a fixed ±5% reference range through a later 24h swap window (`outcome_score`), then reports Spearman rank correlation of ranking-window **net edge** and **gross APR** against that score. Edge gates (`min_gross_fee_apr_percent`, `min_net_edge_rate`) are **disabled** for the candidate screen so the comparison is not biased; junk floors still apply. Enrichment prefers the micro-TVL band with `VALIDATE_ENRICHMENT_CAP = 100`. Statistics require at least 20 scoreable pools. No wallet, signing, or position is used. A green net-edge verdict is necessary for flipping the default sort / capital gate later — not sufficient by itself for live ambush capital (see plan residual on two-sided walk vs ambush geometry).
 
 The ledger defaults to `data/trades.jsonl` (gitignored; override with `APOGEE_LEARN_PATH`). Records are single-operator, append-only — no concurrent writers.
 

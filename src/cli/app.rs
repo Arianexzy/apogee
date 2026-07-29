@@ -73,7 +73,7 @@ pub async fn run() -> Result<()> {
         Commands::Risk(arguments) => arguments.handle(),
         Commands::Doctor(arguments) => arguments.handle().await,
         Commands::Screener(arguments) => arguments.handle().await,
-        Commands::Learn(command) => command.handle(),
+        Commands::Learn(command) => command.handle().await,
     }
 }
 

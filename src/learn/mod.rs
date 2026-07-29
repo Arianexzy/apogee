@@ -11,12 +11,19 @@
 //! Capital-path writes use [`record_best_effort`]: a ledger failure never
 //! fails the on-chain result. With `APOGEE_LEARN_STRICT=1`, the CLI may exit
 //! non-zero after printing success (see [`take_strict_failure`]).
+//!
+//! Retrospective net-edge validation lives in [`validate`] (`apogee learn validate`).
 
 pub mod store;
 pub mod types;
+pub mod validate;
 
 pub use store::{
     LearnWriteOutcome, record_best_effort, record_close_after_success, record_open_after_success,
     take_strict_failure,
 };
 pub use types::{ClosedRecord, OpenedRecord, TradeEvent};
+pub use validate::{
+    VALIDATE_ENRICHMENT_CAP, VALIDATE_MIN_POOLS, ValidateReport, ValidateVerdict,
+    validation_screening_policy, walk_reference_position,
+};
