@@ -208,7 +208,7 @@ Use `outcome_note` for human caveats when numbers are incomplete.
 Use STRICT in scripts that **require** a complete ledger; leave it off for
 interactive grind sessions where a disk glitch must not look like a failed mint.
 
-### 4.6 Validation geometry (KTD12)
+### 4.6 Validation geometry (dual 24h windows)
 
 | Window | Half-open interval | Role |
 |--------|-------------------|------|
@@ -268,8 +268,8 @@ two-stage landing is a **process** that uses this report as evidence.
 
 | Planned field | Why |
 |---------------|-----|
-| Net edge + composition at entry | Close the loop on “why we entered” (R18) |
-| Settlement balance delta + gas | Realized net without reconstructing chain (R19) |
+| Net edge + composition at entry | Close the loop on “why we entered” |
+| Settlement balance delta + gas | Realized net without reconstructing chain |
 
 Until those ship, the ledger is a **lifecycle diary**, not a full research
 dataset for ranking.

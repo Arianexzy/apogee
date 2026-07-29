@@ -20,6 +20,20 @@ Plans and requirements for the net-edge / ambush arc live under
 
 ## 1. What the system is trying to do
 
+### Uniswap V3 in one screen (prerequisite)
+
+Apogee assumes this background (deeper V3 theory is out of scope here):
+
+- A **concentrated** LP chooses a **price range** (ticks). Fees accrue only while
+  pool price is **in range**; out of range the position is mostly one asset and
+  idle for fees.
+- Each position is an **NFT** (`token_id`) held by the wallet, not a fungible LP
+  share of the whole pool.
+- Human prices are **token1 per token0**; the protocol uses **ticks** snapped to
+  the pool’s **fee-tier tick spacing**.
+- **Fee harvest** here means collecting fees (and closing inventory) on that NFT
+  — not running an unattended market-making firm.
+
 Apogee is a **CLI for a single hands-on operator** harvesting Uniswap V3 fees at
 **sub‑$1k capital**. At that size the binding constraints are not “more
 automation” — they are:
@@ -41,13 +55,14 @@ designed (over time) to feed judgment back into Select.
 │   screen)   │ ◄──────────────────────────── │   chain)    │
 └──────▲──────┘     (future: bias from Learn) └──────┬──────┘
        │                                             │
-       │         episode metrics + outcomes          │
-       │         validate net-edge vs APR            │
+       │     open/close ledger events (shipped)      │
+       │     validate net-edge vs APR (shipped)      │
+       │     (planned: entry metrics + settlement)   │
        │                                             ▼
        │                                      ┌─────────────┐
-       └──────────────────────────────────────│    LEARN    │
-              capital gate / sort flip        │ (ledger +   │
-              (after proven ranking)          │  validate)  │
+       ─ ─ ─ process: capital gate / sort flip ─ ─ ─│    LEARN    │
+              after proven ranking (not auto) │ (ledger +   │
+                                              │  validate)  │
                                               └─────────────┘
 ```
 
@@ -67,6 +82,18 @@ produces is **evidence** that a ranking and an entry posture are not self-delusi
 | **Primary code** | `src/screening/`, `src/api/the_graph/` | `src/dex/uniswap_v3/`, risk/utils, OKX for swaps | `src/learn/` |
 | **Policy / config** | `configs/screening/default.toml` | env RPCs, keystore, strategy flags | `APOGEE_LEARN_PATH`, validate constants |
 | **Failure philosophy** | Degrade metrics to N/A; never fake zero edge | On-chain success wins over ledger | Never reverse capital path on write failure |
+
+### 2.1 What works where (chains)
+
+| Capability | Base | Ethereum | Arbitrum | BNB | Polygon |
+|------------|:----:|:--------:|:--------:|:---:|:-------:|
+| Screener hours + junk/edge filters | ✅ | ✅ | ✅ | ✅ | ❌ no Subgraph |
+| Swap composition + net edge | ✅ v1 | ❌ N/A | ❌ N/A | ❌ N/A | ❌ |
+| `learn validate` | ✅ | ❌ | ❌ | ❌ | ❌ |
+| Positions / strategies / OKX swaps | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+Enrichment and validate are **Base-first** on purpose (cost + episode history).
+Operate’s chain set is wider than Select’s screener set.
 
 They share **infrastructure** (CLI shell, chain providers, Graph client, env)
 but not **authority**:
@@ -89,8 +116,8 @@ and **handoff contracts** so a newcomer can predict where a feature belongs.
 |---------|--------------|---------------|-------------|
 | **Pool identity** | Ranked rows (`chain`, address, pair, fee) | Mint / strategy target | `trade_id`, optional pool on open |
 | **Gross fee APR** | Default sort (pre-validation); diagnostic column | Operator may still glance at fee intensity | Baseline ranker in `learn validate` |
-| **Net edge rate** | Selectable sort; post-enrichment floor | (Planned) entry evidence; capital only after validation | Spearman target vs reference walk; capital-gate input |
-| **Flow composition** | Markout, imbalance, origins on table/JSON | (Planned) re-fetch at mint for evidence | Entry metrics on episodes; walk uses swap stream |
+| **Net edge rate** | Selectable sort; post-enrichment floor | (Planned) entry evidence; process gate — do not treat net-edge rank as capital truth until validate passes (operator may still mint) | Spearman target vs reference walk; capital-gate evidence |
+| **Flow composition** | Markout, imbalance, origins on table/JSON | (Planned) re-fetch at mint for evidence | (Planned) entry composition/net-edge on episodes; validate walk uses swap stream (shipped) |
 | **Unavailable ≠ zero** | R8: N/A, never silent zero markout | Must not treat missing metrics as free edge | Validate refuses thin samples; unscoreable ≠ 0 outcome |
 | **Base-first toxicity** | Swap enrichment Base-only v1 | Episodes historically Base-focused | Validate Base-only |
 
@@ -185,8 +212,8 @@ system design even when code paths are thin.
 **What Operate needs from that**
 
 - Enough signal to pick a pool without re-scanning the whole chain by hand.
-- Metrics that mean the same thing at mint time if re-fetched (U4’s shared
-  attach helper / future ambush pre-flight).
+- Metrics that mean the same thing at mint time if re-fetched (shared
+  single-pool composition attach / future ambush pre-flight).
 
 **What Select does *not* provide**
 
@@ -197,11 +224,28 @@ system design even when code paths are thin.
 
 **Operator handoff today**
 
+Select does **not** emit mint flags. The table gives identity + metrics; you
+still choose range and size. Worked mapping:
+
+| From Select / inspect | Into `position open` |
+|-----------------------|----------------------|
+| `POOL` address | `--pool-address` |
+| Pair + fee (and inspect token addresses) | `--token0` / `--token1` (must match pool) |
+| Inspect spot (token1 per token0) | Operator chooses `--price-lower` / `--price-upper` around or off spot |
+| Operator capital judgment | `--amount0-desired` / `--amount1-desired` (human token units) |
+| Net edge / markout columns | **Not** CLI flags — judgment only (re-fetch later for entry evidence is planned) |
+
 ```bash
 apogee screener --chain base --limit 20 --sort-by net-edge
-# pick a pool address from the table
-apogee pool inspect --chain base --pool-address 0x…
-apogee position open …   # or strategy …
+# note POOL, PAIR, FEE, NET_EDGE vs N/A
+
+apogee pool inspect --chain base --pool-address 0x…   # tokens, fee, live tick/spot
+
+apogee position open --chain base \
+  --token0 0x… --token1 0x… --pool-address 0x… \
+  --price-lower … --price-upper … \
+  --amount0-desired … --amount1-desired …
+# then optionally: strategy static-active|static-inactive|dynamic --token-id …
 ```
 
 There is **no automatic** “open top row” path. That is intentional: the product
@@ -309,37 +353,45 @@ Planned:
 
 ## 5. The loop as a day-in-the-life (congruent operation)
 
-A full turn of the system looks like this — whether every step is automated or
-not, the **order of concerns** stays the same:
+### 5.1 Daily grind (session cadence)
 
 ```text
 1. SELECT
    apogee screener --chain base --limit 20
    → ranked candidates; note N/A vs real net-edge; note enrichment stderr
 
-2. (optional) LEARN proof on ranking idea
-   apogee learn validate
-   → if net edge does not outrank APR, do not treat net-edge sort as capital truth
-
-3. OPERATE decision
+2. OPERATE decision
    pool inspect / risk / (future) sellability + side guard
    → mint or strategy with eyes open on missing metrics
+   → map pool/tokens from inspect; choose prices and amounts yourself
 
-4. OPERATE lifecycle
-   manage / stop / expire / close
+3. OPERATE lifecycle
+   manage / stop / close (ambush expiry is planned — see operate.md §4.9)
    → each successful open/close appends Learn events
 
-5. LEARN review
+4. LEARN review
    apogee learn list --all
    → compare outcome to what Select said; retune policy or posture
 
-6. Back to SELECT with better priors
+5. Back to SELECT with better priors
    edit default.toml or CLI filters; re-screen
 ```
 
-Steps 2 and 5 are easy to skip under excitement. The **system design** assumes
-they exist; skipping them does not crash the binary, but it breaks the product
-thesis (measure → act → prove → measure).
+### 5.2 Ranking-trust cadence (not every session)
+
+`apogee learn validate` is a **heavier Base history job** (dual window, enrichment
+cap 100). Use it when you are deciding whether **net-edge ranking** is allowed
+to drive capital posture or Select’s default sort — not as a cheap pre-mint
+checklist before every open.
+
+```text
+apogee learn validate
+→ if net edge does not outrank APR, do not treat net-edge sort as capital truth
+→ green validate is necessary for the ranking flip, not a full ambush PnL license
+```
+
+Skipping the daily grind’s Learn **list** step is easy under excitement; skipping
+**validate** forever breaks the “prove ranking before default trust” thesis.
 
 ---
 
@@ -353,7 +405,7 @@ thesis (measure → act → prove → measure).
 | Write ledger after trade | ❌ | ✅ hook | ✅ store |
 | Invert capital success on ledger fail | ❌ | ❌ forbidden | ❌ forbidden |
 | Flip default sort / shipped gates | ⚪ process | ❌ | ⚪ validate evidence |
-| Ambush side / sellability guards | ❌ | ✅ | ❌ |
+| Ambush side / sellability guards | ❌ | ✅ planned | ❌ |
 | Fake zero for missing markout | ❌ | ❌ | ❌ |
 
 ✅ owns or performs · ⚪ consumes / evidences · ❌ must not
@@ -390,6 +442,7 @@ Honest snapshot so the living doc does not over-claim:
 | Multi-chain Select hours + filters | **Shipped** |
 | Base swap enrichment, composition, net edge | **Shipped** |
 | Select table/JSON + enrichment notes | **Shipped** |
+| Position open/close, strategies, OKX swaps, risk | **Shipped** (Operate) |
 | Learn ledger open/close | **Shipped** |
 | Learn validate (paired Spearman, dual window) | **Shipped** (Base) |
 | Auto flip of Select default sort from validate | **Process / planned**, not auto-applied by validate |

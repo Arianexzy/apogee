@@ -48,6 +48,7 @@ default sort until a passing `apogee learn validate` run says otherwise
 | Swap enrichment (Base v1) | Per-pool swaps under a cost cap → composition + net edge |
 | Ranking | `--sort-by apr \| volume \| fees-tvl \| tvl \| net-edge` |
 | Table + JSON output | Composition columns; stderr notes for cap / failures |
+| CSV export | `--output path.csv` — same columns as the table; stdout unchanged |
 | Partial multi-chain success | Healthy chains still rank if some fail |
 
 ### What Select deliberately does **not** do
@@ -203,9 +204,10 @@ Ticks are log-price. For each swap `s` with post-swap tick `t_s`, USD size
 # Find a strictly later swap at or before s.timestamp + h → tick t_h
 # If none exists inside the window, s is *unscored* for that horizon (not zero)
 
-markout_ticks(s, h) = -d_s × (t_h − t_s)
-markout_frac(s, h)  = 1.0001 ^ markout_ticks(s, h) − 1
-markout_pnl_usd(h)  = Σ (v_s × markout_frac)     # over scored swaps only
+# Stages 1–3 (per scored swap → pool totals)
+markout_ticks(s, h) = -d_s × (t_h − t_s)          # Stage 1
+markout_frac(s, h)  = 1.0001 ^ markout_ticks − 1  # Stage 2
+markout_pnl_usd(h)  = Σ (v_s × markout_frac)      # Stage 3 (scored only)
 ```
 
 **Sign convention (important):**
@@ -213,8 +215,8 @@ markout_pnl_usd(h)  = Σ (v_s × markout_frac)     # over scored swaps only
 - Positive markout PnL ⇒ price came back toward the LP fill ⇒ **LP gained**
 - Negative ⇒ taker stayed right ⇒ **LP lost**
 
-So Stage 4 **adds** markout PnL to fees (a loss is already negative). Never
-“fees minus abs(markout)” with a flipped sign.
+So **Stage 4** (net edge, next section) **adds** markout PnL to fees (a loss is
+already negative). Never “fees minus abs(markout)” with a flipped sign.
 
 **Why 30 minutes feeds ranking:** long enough for arb reversion to show, short
 enough that most swaps in a 24h window still have a later swap inside the
@@ -237,6 +239,13 @@ net_edge_rate = (fees_usd + markout_pnl_usd(30m)) / tvl_usd
 | Denominator | **Pool TVL**, not operator size — concentrated positions scale fees and adverse selection together, so TVL keeps pools comparable |
 | Sort | `--sort-by net-edge`; defined values sort before `None`, then fees, then pool key |
 
+**Do not read `NET_EDGE` next to `GROSS_APR` as the same scale.** Gross APR is
+annualized **percent**; net edge is roughly “fees + 30m markout PnL over this
+lookback, as a fraction of TVL.” A tiny positive like `0.0002` means fees only
+barely covered estimated toxic flow on that window — not “0.02% APR.” Compare
+pools **within** net-edge (or look at fees vs markout components), not by
+eyeballing net-edge as if it were APR.
+
 **Post-enrichment gate** (`min_net_edge_rate`, shipped `0.0`):
 
 - Only **finite attached** rates are compared to the floor.
@@ -255,6 +264,11 @@ Swap history is expensive. After junk/edge filters:
 5. Concurrent fetches run in batches of **`ENRICHMENT_CONCURRENCY` (8)**.
 6. **Base only** in v1 — other chains skip enrichment entirely
    (`skipped_non_base` on stderr notes).
+
+**Shipped junk floor vs band:** default `min_tvl_usd = 50_000` runs **before**
+enrichment, so under shipped policy the live enrichment preference band is
+effectively **`[$50k, $500k]`**. The $20k lower bound only matters after you
+lower the junk TVL floor.
 
 **Why band-first, not APR-first for the cap:** ordering by APR would put the
 cost budget on the toxicity axis the product is trying to *measure*, starving
@@ -320,6 +334,9 @@ apogee screener --chain base
 # Smaller table, JSON, sort by net edge
 apogee screener --chain base --limit 20 --sort-by net-edge --json
 
+# Spreadsheet-friendly CSV (stdout still prints the table)
+apogee screener --chain base --limit 50 --output pools.csv
+
 # Multi-chain
 apogee screener --chain base --chain ethereum --limit 30
 ```
@@ -344,6 +361,10 @@ note: … enrichment cap … ; … non-Base … ; … fetch failure(s) …
 optional `errors[]`, optional `enrichment` summary. Cap/failure notes still go
 to **stderr**.
 
+**CSV** (`--output PATH`): flat pool rows only (not the full report graph).
+Same column set as the table header. Creates parent directories if needed.
+Stderr prints `wrote: PATH` after a successful write.
+
 ### 5.4 Policy knobs (operator mental model)
 
 File: `configs/screening/default.toml`
@@ -366,7 +387,7 @@ min_net_edge_rate = 0.0            # post-enrichment; omit key to disable
 ```
 
 CLI only overrides when flags are passed: `--chain`, `--lookback-hours`,
-`--limit`, `--policy`, `--sort-by`, `--json`.
+`--limit`, `--policy`, `--sort-by`, `--json`, `--output`.
 
 ### 5.5 Sanity-check a row on-chain
 
@@ -469,8 +490,10 @@ base  0xdef…  STABLE/USDC 0.05% TVL=5e6  FEES=200 GROSS_APR=3    NET_EDGE=N/A
 How to think about it:
 
 1. **MEME/USDC** survived junk floors and was enriched (micro-TVL band). Fees 40
-   with markout −24 → net edge \((40 + (−24)) / 80000 = 0.0002\). Positive but
-   thin; fees only barely cover estimated toxic flow on the 30m horizon.
+   with markout −24 → net edge \((40 + (−24)) / 80000 = 0.0002\). That is a
+   **window fraction of TVL**, not APR: positive but thin — fees only barely
+   cover estimated toxic flow on the 30m horizon. Do not rank it against the
+   180 `GROSS_APR` column as if both were percents.
 2. **STABLE/USDC** may fail edge floors (low APR) or sit past the enrichment
    cap / outside Base rules — `NET_EDGE` unavailable means **do not** treat it
    as “zero toxicity.”

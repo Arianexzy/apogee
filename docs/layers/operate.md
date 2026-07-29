@@ -45,7 +45,7 @@ Product posture (including planned ambush work):
 | Pre-trade downside sketch (offline) | `apogee risk` |
 | Open NFT position | `apogee position open` |
 | Estimate uncollected fees | `apogee position fees` |
-| Collect fees without full close | `apogee position collect` |
+| Collect fees (+ swap volatile → settlement; no decrease/burn) | `apogee position collect` |
 | Full close (decrease → collect → optional swap → burn) | `apogee position close` |
 | Burn empty NFT | `apogee position burn` |
 | Exact / whole-balance swaps via OKX | `apogee swap exact`, `all-to-settlement` |
@@ -62,7 +62,7 @@ Product posture (including planned ambush work):
 - Reverse or hide a confirmed mint/close if the ledger write fails
 - Auto-open the top screener row (human chooses the pool)
 - Tax-grade P&L, IL accounting, or multi-operator coordination
-- Ambush one-sided guards / sellability veto (planned — see §8)
+- Ambush one-sided guards / sellability veto (planned — see §4.9)
 
 ---
 
@@ -115,19 +115,26 @@ flowchart TD
 ```mermaid
 flowchart TD
   A[position close / strategy close] --> B[Read NFT position]
-  B --> C{Exactly one reference + one volatile?}
-  C -->|no| X[bail — pair not classifiable]
+  B --> C{At least one configured reference asset?}
+  C -->|no| X[bail — no reference asset]
   C -->|yes| D[Decrease all liquidity]
   D --> E[Collect tokens]
-  E --> F[Swap collected volatile → settlement via OKX]
-  F --> G[Burn empty NFT]
-  G --> H[Learn: record Closed best-effort]
-  H --> I[Return CloseOutcome]
+  E --> F{Volatile side present?}
+  F -->|yes| G[Swap collected volatile → settlement via OKX]
+  F -->|no ref/ref| H[Skip liquidation swap]
+  G --> I[Burn empty NFT]
+  H --> I
+  I --> J[Learn: record Closed best-effort]
+  J --> K[Return CloseOutcome]
 ```
 
-Settlement token is **USDC** on most chains and **USDT** on BNB. Reference/reference
-pairs skip liquidation; pairs with no configured reference asset are rejected
-**before** liquidity is removed.
+Settlement token is **USDC** on most chains and **USDT** on BNB. **Reference
+assets** include the chain’s settlement/stable tokens **and often WETH / native
+wrappers** (see chain metadata `reference_assets`) — not “stables only.”
+Reference/reference pairs (both tokens in that set) **skip** liquidation;
+pairs with **no** configured reference asset are rejected **before** liquidity
+is removed. Strategies still require **exactly one volatile** (non-reference)
+side for stop/profit geometry.
 
 ### 3.3 Strategy runner (shared rules)
 
@@ -173,15 +180,20 @@ decimals and snaps to pool **tick spacing**. If snap collapses the range
 
 ### 4.3 Reference vs volatile (pair classification)
 
-Strategies and full **close** need a pair Apogee can classify:
+Close and strategies classify each token against the chain’s
+`reference_assets` list (settlement stables **plus** WETH/native on most
+chains — not “stables only”).
 
 | Role | Meaning |
 |------|---------|
-| **Reference** | Configured settlement/stable on that chain (e.g. USDC) |
-| **Volatile** | The other token — what stop/profit/rebalance logic tracks |
+| **Reference** | Token in `reference_assets` for that chain |
+| **Volatile** | The non-reference side (if exactly one side is non-reference) |
 
-This drives which tick is “stop” vs “profit” (inverted when volatile is token1
-because quotes are always token1/token0).
+- **Close:** fails only when **neither** token is a reference. Both-reference
+  pairs close and **skip** the OKX liquidation step.
+- **Strategies:** require **exactly one volatile** so stop/profit tick geometry
+  is defined (inverted when volatile is token1, because quotes are always
+  token1/token0).
 
 ### 4.4 Close is not a single transaction
 
@@ -206,11 +218,15 @@ back on-chain. Treat incomplete closes as operator recovery work.
 
 ### 4.6 Three strategies (when to use which)
 
-| Strategy | Intent | Key behavior |
-|----------|--------|--------------|
-| **static-active** | Time-boxed in-range harvest | Max duration; at half life, tighten stop **or** profit to midpoint (in-memory only); never remints |
-| **static-inactive** | Limit-order-like drawdown entry | Idle until adverse cross; 25% tick-space penetration enables rebound exit; stop always live once active |
-| **dynamic** | Follow favorable expansion | Close on adverse boundary; on favorable boundary, collect → half-swap → mint **same width** new NFT; excludes unrelated wallet balances |
+All three strategies require an **already-minted** NFT (`--token-id`) and a
+matching pool. They manage/exit **after** `position open` — they are not
+alternate mint commands.
+
+| When (after mint) | Strategy | Key behavior |
+|-------------------|----------|--------------|
+| Already in-range harvest | **static-active** | Time-boxed exit; at half life, tighten stop **or** profit to midpoint (in-memory only); never remints |
+| Out-of-range / wait for adverse fill then rebound | **static-inactive** | Idle until adverse cross; 25% tick-space penetration enables rebound exit; stop always live once active |
+| Chase favorable expansion | **dynamic** | Close on adverse boundary; on favorable boundary, collect → half-swap → mint **same width** new NFT; excludes unrelated wallet balances |
 
 Poll interval: **`STRATEGY_POLL_INTERVAL`** (documented as every three minutes in
 the root README). Latency can execute past a price/time threshold.
@@ -239,7 +255,7 @@ behavior as CLI closes.
 
 ### 4.9 Planned: ambush posture (not shipped as default path yet)
 
-Product plan (Operate U6–U9) adds:
+Product plan (ambush entry arc) adds:
 
 - One-sided range entirely off spot as default entry  
 - Side guard after tick snap (reject straddle when side declared)  
@@ -281,12 +297,24 @@ tokens, amounts, and slippage with a small wallet first.
 
 ### 5.2 Typical path from Select
 
+Select’s table is **not** a mint form. Map identity from Select/inspect; choose
+range and size yourself (token1-per-token0 prices, human token amounts):
+
+| Source | Open flag |
+|--------|-----------|
+| Screener `POOL` | `--pool-address` |
+| Inspect / pair (token addresses) | `--token0`, `--token1` |
+| Your range decision around inspect spot | `--price-lower`, `--price-upper` |
+| Your size decision | `--amount0-desired`, `--amount1-desired` |
+
 ```bash
 # 1) Discover (Select — no wallet)
 apogee screener --chain base --limit 20 --sort-by net-edge
+# copy POOL; note NET_EDGE vs N/A (do not invent “safe” from missing composition)
 
 # 2) Confirm live pool state (Operate read)
 apogee pool inspect --chain base --pool-address 0x…
+# confirm token0/token1/fee match; note spot for range choice
 
 # 3) Optional offline risk sketch
 apogee risk --initial-size 100 --entry-price 0.05 \
