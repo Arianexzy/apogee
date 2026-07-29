@@ -65,7 +65,10 @@ impl TheGraphClient {
     ///
     /// The request is sent to `gateway_url` + `subgraph_id` with
     /// `Authorization: Bearer <api_key>`. Retries transport failures, HTTP 429,
-    /// and HTTP 5xx up to [`MAX_ATTEMPTS`].
+    /// HTTP 5xx, and **transient GraphQL indexer/gateway errors** (for example
+    /// Network `bad indexers` / empty-indexer responses) up to
+    /// [`MAX_ATTEMPTS`]. Permanent GraphQL errors (auth, schema validation)
+    /// fail without GraphQL-level retry.
     ///
     /// # Errors
     ///
@@ -101,18 +104,43 @@ impl TheGraphClient {
         let body_value =
             serde_json::to_value(&body).wrap_err("failed to serialize GraphQL request")?;
 
-        let (status, response_body) = self
-            .send_post(&url, &host, operation_name, &body_value)
-            .await?;
+        // GraphQL-level attempts: when the gateway returns HTTP 200 with a
+        // transient indexer error, send_post returns immediately (status not
+        // HTTP-retryable), so this loop costs ~MAX_ATTEMPTS POSTs, not nested
+        // MAX_ATTEMPTS². HTTP 5xx still exhaust inside send_post alone.
+        let mut gql_attempt = 1_u32;
+        loop {
+            let (status, response_body) = self
+                .send_post(&url, &host, operation_name, &body_value)
+                .await?;
 
-        if !status.is_success() {
-            return Err(eyre::eyre!(
-                "The Graph HTTP error {status} host={host} operation={operation_name}: {}",
-                sanitize_for_error(&response_body, &self.config.api_key)
-            ));
+            if !status.is_success() {
+                return Err(eyre::eyre!(
+                    "The Graph HTTP error {status} host={host} operation={operation_name}: {}",
+                    sanitize_for_error(&response_body, &self.config.api_key)
+                ));
+            }
+
+            match classify_graphql_body::<T>(&response_body, operation_name, &self.config.api_key) {
+                GraphqlDecodeOutcome::Ok(data) => return Ok(data),
+                GraphqlDecodeOutcome::Retryable { messages } if gql_attempt < MAX_ATTEMPTS => {
+                    retry_delay(
+                        gql_attempt,
+                        &host,
+                        operation_name,
+                        &format!("transient GraphQL: {messages}"),
+                    )
+                    .await;
+                    gql_attempt += 1;
+                }
+                GraphqlDecodeOutcome::Retryable { messages } => {
+                    return Err(eyre::eyre!(
+                        "The Graph GraphQL error for operation={operation_name} after {MAX_ATTEMPTS} attempts (transient indexer failures may clear on retry): {messages}"
+                    ));
+                }
+                GraphqlDecodeOutcome::Fatal(error) => return Err(error),
+            }
         }
-
-        decode_graphql_data(&response_body, operation_name, &self.config.api_key)
     }
 
     /// Query `_meta` and return a structurally validated [`SubgraphMeta`].
@@ -264,18 +292,31 @@ fn validate_subgraph_id(subgraph_id: &str) -> Result<&str> {
     Ok(subgraph_id)
 }
 
-/// Decode a GraphQL JSON body, rejecting errors and null/missing `data`.
-fn decode_graphql_data<T: DeserializeOwned>(
+/// Result of classifying a GraphQL response body for success / retry / fail.
+enum GraphqlDecodeOutcome<T> {
+    Ok(T),
+    /// Transient Graph Network indexer/gateway failure; safe to re-POST.
+    Retryable {
+        messages: String,
+    },
+    Fatal(eyre::Report),
+}
+
+/// Classify a GraphQL body once: success, retryable indexer failure, or fatal.
+fn classify_graphql_body<T: DeserializeOwned>(
     body: &str,
     operation_name: &str,
     api_key: &str,
-) -> Result<T> {
-    let response: GraphQlResponse<T> = serde_json::from_str(body).map_err(|error| {
-        eyre::eyre!(
-            "invalid The Graph JSON for operation={operation_name}: {error}; body: {}",
-            sanitize_for_error(body, api_key)
-        )
-    })?;
+) -> GraphqlDecodeOutcome<T> {
+    let response: GraphQlResponse<T> = match serde_json::from_str(body) {
+        Ok(response) => response,
+        Err(error) => {
+            return GraphqlDecodeOutcome::Fatal(eyre::eyre!(
+                "invalid The Graph JSON for operation={operation_name}: {error}; body: {}",
+                sanitize_for_error(body, api_key)
+            ));
+        }
+    };
 
     if let Some(errors) = response.errors.as_ref()
         && !errors.is_empty()
@@ -285,14 +326,56 @@ fn decode_graphql_data<T: DeserializeOwned>(
             .map(|error| sanitize_secret(&error.message, api_key))
             .collect::<Vec<_>>()
             .join("; ");
-        return Err(eyre::eyre!(
+        let all_retryable = errors
+            .iter()
+            .all(|error| is_retryable_graphql_message(&error.message));
+        // Only retry when there is no usable payload and every error is transient.
+        // Mixed permanent+retryable errors stay fatal so schema/auth bugs surface.
+        let data_missing = response.data.is_none();
+        if all_retryable && data_missing {
+            return GraphqlDecodeOutcome::Retryable { messages };
+        }
+        return GraphqlDecodeOutcome::Fatal(eyre::eyre!(
             "The Graph GraphQL error for operation={operation_name}: {messages}"
         ));
     }
 
-    response.data.ok_or_else(|| {
-        eyre::eyre!("The Graph response missing data for operation={operation_name}")
-    })
+    match response.data {
+        Some(data) => GraphqlDecodeOutcome::Ok(data),
+        None => GraphqlDecodeOutcome::Fatal(eyre::eyre!(
+            "The Graph response missing data for operation={operation_name}"
+        )),
+    }
+}
+
+/// True when a GraphQL error message looks like a transient Network failure.
+///
+/// Matches The Graph gateway wording such as `bad indexers: … BadResponse(…)`.
+/// Does **not** match permanent auth/schema errors.
+#[must_use]
+fn is_retryable_graphql_message(message: &str) -> bool {
+    let lower = message.to_ascii_lowercase();
+    if lower.contains("bad indexers") {
+        return true;
+    }
+    if lower.contains("no indexer") || lower.contains("no indexers") {
+        return true;
+    }
+    if lower.contains("indexer")
+        && (lower.contains("timeout")
+            || lower.contains("timed out")
+            || lower.contains("unavailable"))
+    {
+        return true;
+    }
+    if lower.contains("gateway error") {
+        return true;
+    }
+    // e.g. "failed to get responses from any indexers"
+    if lower.contains("failed to get") && lower.contains("indexer") {
+        return true;
+    }
+    false
 }
 
 /// Redact secrets and truncate untrusted text before placing it in errors.
@@ -409,6 +492,21 @@ mod tests {
     use serde_json::json;
 
     const TEST_KEY: &str = "test-api-key-secret";
+
+    /// Test helper: map classification to `Result` (retryable treated as GraphQL error).
+    fn decode_graphql_data<T: DeserializeOwned>(
+        body: &str,
+        operation_name: &str,
+        api_key: &str,
+    ) -> Result<T> {
+        match classify_graphql_body(body, operation_name, api_key) {
+            GraphqlDecodeOutcome::Ok(data) => Ok(data),
+            GraphqlDecodeOutcome::Retryable { messages } => Err(eyre::eyre!(
+                "The Graph GraphQL error for operation={operation_name}: {messages}"
+            )),
+            GraphqlDecodeOutcome::Fatal(error) => Err(error),
+        }
+    }
 
     fn sample_meta_json() -> Value {
         json!({
@@ -602,9 +700,106 @@ mod tests {
     }
 
     #[test]
+    fn classifies_retryable_graphql_messages() {
+        assert!(is_retryable_graphql_message(
+            "bad indexers: {0xf92f430dd8567b0d466358c79594ab58d919a6d4: BadResponse(expected value at line 1 column 1)}"
+        ));
+        assert!(is_retryable_graphql_message("Bad Indexers: something"));
+        assert!(is_retryable_graphql_message(
+            "no indexers available for subgraph"
+        ));
+        assert!(is_retryable_graphql_message("indexer request timed out"));
+        assert!(is_retryable_graphql_message(
+            "failed to get responses from any indexers"
+        ));
+        assert!(is_retryable_graphql_message("gateway error while querying"));
+        assert!(!is_retryable_graphql_message("auth failed"));
+        assert!(!is_retryable_graphql_message(
+            "Cannot query field \"foo\" on type \"Query\""
+        ));
+        assert!(!is_retryable_graphql_message(
+            "validation error: bad argument"
+        ));
+    }
+
+    #[test]
+    fn retryable_graphql_errors_without_data_are_classified_retryable() {
+        let body = json!({
+            "data": null,
+            "errors": [{
+                "message": "bad indexers: {0xabc: BadResponse(expected value at line 1 column 1)}"
+            }]
+        })
+        .to_string();
+        match classify_graphql_body::<MetaData>(&body, "PoolHourDatas", TEST_KEY) {
+            GraphqlDecodeOutcome::Retryable { messages } => {
+                assert!(messages.contains("bad indexers"));
+                assert!(!messages.contains(TEST_KEY));
+            }
+            GraphqlDecodeOutcome::Ok(_) | GraphqlDecodeOutcome::Fatal(_) => {
+                panic!("expected Retryable, got non-retryable outcome")
+            }
+        }
+        // Public decode still surfaces a normal GraphQL error for callers.
+        let error =
+            decode_graphql_data::<MetaData>(&body, "PoolHourDatas", TEST_KEY).expect_err("err");
+        assert!(format!("{error:#}").contains("bad indexers"));
+    }
+
+    #[test]
+    fn mixed_retryable_and_permanent_graphql_errors_are_fatal() {
+        let body = json!({
+            "data": null,
+            "errors": [
+                { "message": "bad indexers: {0xabc: BadResponse}" },
+                { "message": "auth failed" }
+            ]
+        })
+        .to_string();
+        match classify_graphql_body::<MetaData>(&body, "PoolHourDatas", TEST_KEY) {
+            GraphqlDecodeOutcome::Fatal(error) => {
+                let message = format!("{error:#}");
+                assert!(message.contains("auth failed"));
+                assert!(message.contains("bad indexers"));
+            }
+            GraphqlDecodeOutcome::Retryable { .. } => {
+                panic!("mixed errors must not be retryable")
+            }
+            GraphqlDecodeOutcome::Ok(_) => panic!("expected Fatal"),
+        }
+    }
+
+    #[test]
+    fn partial_data_with_retryable_errors_is_fatal() {
+        // Keep existing partial-data policy: any errors reject the payload.
+        let body = json!({
+            "data": {
+                "_meta": {
+                    "block": { "number": 1, "hash": "0x1", "timestamp": 1 },
+                    "deployment": "Qm",
+                    "hasIndexingErrors": false
+                }
+            },
+            "errors": [{
+                "message": "bad indexers: {0xabc: BadResponse}"
+            }]
+        })
+        .to_string();
+        match classify_graphql_body::<MetaData>(&body, "SubgraphMeta", TEST_KEY) {
+            GraphqlDecodeOutcome::Fatal(error) => {
+                assert!(format!("{error:#}").contains("bad indexers"));
+            }
+            GraphqlDecodeOutcome::Retryable { .. } => {
+                panic!("partial data + errors must not retry (would mask bad partials)")
+            }
+            GraphqlDecodeOutcome::Ok(_) => panic!("expected Fatal"),
+        }
+    }
+
+    #[test]
     fn retry_eligibility_respects_attempt_budget() {
         assert!(is_retryable_status(StatusCode::TOO_MANY_REQUESTS));
-        // Attempt budget is enforced in send_post; helpers only classify status.
+        // Attempt budget is enforced in send_post / graphql; helpers only classify.
         assert_eq!(MAX_ATTEMPTS, 5);
         assert_eq!(INITIAL_BACKOFF.as_millis(), 200);
     }
