@@ -160,6 +160,7 @@ Hard filters run after aggregation and before the display limit:
 - **Junk floors:** min TVL, min window volume, min pair age, min txs, optional min volume/TVL  
 - **Edge floors:** optional max TVL, min gross fee APR, min fees/TVL (kill low-pay oceans / sleepy majors without token lists)
 - **Net-edge floor** (`min_net_edge_rate`): window rate `(fees_usd + 30m markout PnL) / tvl_usd`, not APR percent. Applied **after** swap-level enrichment; only pools with a **finite attached** net-edge rate are gated. Pools without composition (not enriched, non-Base, fetch failure) are **not** dropped. Omit the key to disable. Shipped starter `0.0` means attached rates must be at least zero (fees cover estimated markout PnL).
+- **Swap enrichment (Base v1):** after junk/edge filters, up to `enrichment_cap` (default 50) pools are swap-enriched, preferring micro-TVL `$20k–$500k` by volume. Non-Base chains skip enrichment. Cap leftovers show `N/A` for composition columns; stderr notes when the cap bites.
 
 Non-positive TVL is always dropped. Volume/tx and fee-edge gates are **window totals** for `lookback_hours` — retune when you change lookback. `GROSS_APR` is annualized fees/TVL; `FEES/TVL` is the same fee intensity **before** annualization.
 
@@ -167,6 +168,7 @@ Non-positive TVL is always dropped. Volume/tx and fee-edge gates are **window to
 
 - `GROSS_APR` / `gross_fee_apr_percent` — fee over latest TVL, annualized for the lookback (`× (24 / lookback_hours) × 365 × 100`). Crude fee/TVL screen — **not** expected LP return (excludes IL, LVR, range, gas, slippage, taxes).
 - `NET_EDGE` / `net_edge_rate` — `(fees_usd + markout_30m.pnl_usd) / tvl_usd` when composition is available (`N/A` otherwise). Selectable via `--sort-by net-edge`; default sort remains APR until validation flips it.
+- `MARKOUT_30M` / `IMBALANCE` / `ORIGINS` — table diagnostics from swap composition (full horizons + hour buckets in `--json` only).
 - `FEES/TVL` / `fees_tvl_ratio` — window `fees_usd / tvl_usd` (non-annualized).
 - `VOL/TVL` — window volume divided by latest TVL (`N/A` when TVL is not positive).
 - Sort order (default): gross APR descending (pools without APR last), then fees USD descending, then full pool key (chain, protocol, address).

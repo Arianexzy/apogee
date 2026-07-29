@@ -56,8 +56,19 @@ pub struct ScreeningPolicy {
     /// Window rate, not APR percent. Applied **after** composition enrichment
     /// (U4); `None` = no net-edge floor.
     pub min_net_edge_rate: Option<f64>,
+    /// Max pools to swap-enrich per chain after junk/edge filters (KTD4).
+    pub enrichment_cap: u32,
 }
 
+/// Micro-TVL band preferred for swap enrichment ordering (USD TVL inclusive).
+pub const MICRO_TVL_BAND_MIN_USD: f64 = 20_000.0;
+/// Upper inclusive bound of the micro-TVL enrichment priority band (USD).
+pub const MICRO_TVL_BAND_MAX_USD: f64 = 500_000.0;
+/// Max concurrent in-flight swap fetches per enrichment batch.
+pub const ENRICHMENT_CONCURRENCY: usize = 8;
+
+const DEFAULT_ENRICHMENT_CAP: u32 = 50;
+const MAX_ENRICHMENT_CAP: u32 = 500;
 
 /// Filter-only defaults when optional `[filters]` keys are omitted.
 ///
@@ -73,6 +84,7 @@ struct FilterDefaults {
     min_gross_fee_apr_percent: Option<f64>,
     min_fees_tvl_ratio: Option<f64>,
     min_net_edge_rate: Option<f64>,
+    enrichment_cap: Option<u32>,
 }
 
 fn default_filters() -> FilterDefaults {
@@ -86,6 +98,7 @@ fn default_filters() -> FilterDefaults {
         min_gross_fee_apr_percent: None,
         min_fees_tvl_ratio: None,
         min_net_edge_rate: None,
+        enrichment_cap: Some(DEFAULT_ENRICHMENT_CAP),
     }
 }
 
@@ -114,6 +127,7 @@ struct FiltersSection {
     min_gross_fee_apr_percent: Option<f64>,
     min_fees_tvl_ratio: Option<f64>,
     min_net_edge_rate: Option<f64>,
+    enrichment_cap: Option<u32>,
 }
 
 impl ScreeningPolicy {
@@ -157,6 +171,10 @@ impl ScreeningPolicy {
             min_gross_fee_apr_percent: f.min_gross_fee_apr_percent.or(d.min_gross_fee_apr_percent),
             min_fees_tvl_ratio: f.min_fees_tvl_ratio.or(d.min_fees_tvl_ratio),
             min_net_edge_rate: f.min_net_edge_rate.or(d.min_net_edge_rate),
+            enrichment_cap: f
+                .enrichment_cap
+                .or(d.enrichment_cap)
+                .unwrap_or(DEFAULT_ENRICHMENT_CAP),
         };
         policy.validate()?;
         Ok(policy)
@@ -211,6 +229,12 @@ impl ScreeningPolicy {
             && !v.is_finite()
         {
             eyre::bail!("min_net_edge_rate must be finite");
+        }
+        if !(1..=MAX_ENRICHMENT_CAP).contains(&self.enrichment_cap) {
+            eyre::bail!(
+                "enrichment_cap must be in 1..={MAX_ENRICHMENT_CAP}, got {}",
+                self.enrichment_cap
+            );
         }
         if let (min, Some(max)) = (self.min_tvl_usd, self.max_tvl_usd)
             && min > max
@@ -358,6 +382,7 @@ impl ScreeningPolicy {
             min_gross_fee_apr_percent: None,
             min_fees_tvl_ratio: None,
             min_net_edge_rate: None,
+            enrichment_cap: DEFAULT_ENRICHMENT_CAP,
         }
     }
 }
@@ -604,6 +629,7 @@ min_net_edge_rate = nan
         let policy = ScreeningPolicy::from_path("configs/screening/default.toml").expect("default");
         assert_eq!(policy.min_net_edge_rate, Some(0.0));
         assert_eq!(policy.min_gross_fee_apr_percent, Some(50.0));
+        assert_eq!(policy.enrichment_cap, 50);
     }
 
     #[test]

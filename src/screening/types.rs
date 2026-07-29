@@ -122,6 +122,37 @@ pub struct ChainDiscoveryError {
     pub message: String,
 }
 
+/// Swap-enrichment counters for one discovery run (operator notes / tests).
+#[derive(Debug, Clone, Serialize, PartialEq, Eq, Default)]
+pub struct EnrichmentSummary {
+    /// Pools selected for swap fetch (after band/cap; Base only).
+    pub attempted: u32,
+    /// Pools that received composition metrics successfully.
+    pub succeeded: u32,
+    /// Survivors not selected because enrichment_cap was hit.
+    pub skipped_cap: u32,
+    /// Survivors skipped because chain is not Base (v1).
+    pub skipped_non_base: u32,
+    /// Selected pools whose swap fetch failed (degraded to unavailable metrics).
+    pub fetch_failures: u32,
+}
+
+impl EnrichmentSummary {
+    /// Sum counters from another chain's enrichment (multi-chain merge).
+    pub fn merge(&mut self, other: &Self) {
+        self.attempted = self.attempted.saturating_add(other.attempted);
+        self.succeeded = self.succeeded.saturating_add(other.succeeded);
+        self.skipped_cap = self.skipped_cap.saturating_add(other.skipped_cap);
+        self.skipped_non_base = self.skipped_non_base.saturating_add(other.skipped_non_base);
+        self.fetch_failures = self.fetch_failures.saturating_add(other.fetch_failures);
+    }
+
+    /// True when the operator should see a stderr note.
+    #[must_use]
+    pub fn has_operator_notes(&self) -> bool {
+        self.skipped_cap > 0 || self.skipped_non_base > 0 || self.fetch_failures > 0
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct PoolDiscoveryReport {
@@ -131,6 +162,10 @@ pub struct PoolDiscoveryReport {
     /// Chains that failed when multiple were requested (empty on full success).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub errors: Vec<ChainDiscoveryError>,
+    /// Swap enrichment notes for this report (single-chain discovery sets this;
+    /// multi-chain merge may leave `None` or sum notes at the CLI).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enrichment: Option<EnrichmentSummary>,
 }
 
 #[cfg(test)]

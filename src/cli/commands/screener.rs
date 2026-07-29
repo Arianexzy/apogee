@@ -11,8 +11,9 @@ use crate::{
     config::the_graph::TheGraphConfig,
     screening::{
         ChainDiscoveryError, DEFAULT_POLICY_PATH, DiscoveryRequest, EffectiveRun,
-        PoolDiscoveryReport, PoolMarketSnapshot, PoolSortBy, ScreeningPolicy, SourceMetadata,
-        discover_pools_on_chain, merge_and_rank_snapshots_with_errors, resolve_effective_run,
+        EnrichmentSummary, PoolDiscoveryReport, PoolMarketSnapshot, PoolSortBy, ScreeningPolicy,
+        SourceMetadata, discover_pools_on_chain, merge_and_rank_snapshots_with_errors,
+        resolve_effective_run,
     },
 };
 
@@ -83,6 +84,7 @@ impl ScreenerArgs {
         let mut sources = Vec::with_capacity(run.chains.len());
         let mut pools = Vec::new();
         let mut errors: Vec<ChainDiscoveryError> = Vec::new();
+        let mut enrichment = EnrichmentSummary::default();
 
         for &chain_name in &run.chains {
             let result =
@@ -94,16 +96,33 @@ impl ScreenerArgs {
                 &mut sources,
                 &mut pools,
                 &mut errors,
+                &mut enrichment,
             )?;
         }
 
         ensure_any_sources(&sources, &errors)?;
 
-        let report =
-            merge_and_rank_snapshots_with_errors(sources, pools, limit, errors, self.sort_by)?;
+        let enrichment = if enrichment.has_operator_notes() || enrichment.attempted > 0 {
+            Some(enrichment)
+        } else {
+            None
+        };
+
+        let report = merge_and_rank_snapshots_with_errors(
+            sources,
+            pools,
+            limit,
+            errors,
+            self.sort_by,
+            enrichment,
+        )?;
 
         if self.json {
             print_json(&report)?;
+            // Cap / failure notes still go to stderr so JSON stdout stays pure.
+            if let Some(notes) = print_enrichment_notes(&report) {
+                eprintln!("{notes}");
+            }
         } else {
             print_table(&report);
             if !report.errors.is_empty() {
@@ -166,11 +185,15 @@ fn accumulate_chain_result(
     sources: &mut Vec<SourceMetadata>,
     pools: &mut Vec<PoolMarketSnapshot>,
     errors: &mut Vec<ChainDiscoveryError>,
+    enrichment: &mut EnrichmentSummary,
 ) -> Result<()> {
     match result {
         Ok(report) => {
             sources.extend(report.sources);
             pools.extend(report.pools);
+            if let Some(ref e) = report.enrichment {
+                enrichment.merge(e);
+            }
             Ok(())
         }
         Err(err) => {
@@ -213,7 +236,7 @@ fn print_json(report: &PoolDiscoveryReport) -> Result<()> {
 
 fn print_table(report: &PoolDiscoveryReport) {
     println!(
-        "CHAIN\tPOOL\tPAIR\tFEE\tTVL_USD\tVOLUME_USD\tFEES_USD\tTXS\tVOL/TVL\tFEES/TVL\tGROSS_APR\tINDEXED_BLOCK"
+        "CHAIN\tPOOL\tPAIR\tFEE\tTVL_USD\tVOLUME_USD\tFEES_USD\tTXS\tVOL/TVL\tFEES/TVL\tGROSS_APR\tNET_EDGE\tMARKOUT_30M\tIMBALANCE\tORIGINS\tINDEXED_BLOCK"
     );
     for pool in &report.pools {
         let indexed = indexed_block_for(&report.sources, pool.key.chain);
@@ -221,6 +244,38 @@ fn print_table(report: &PoolDiscoveryReport) {
     }
     // stderr so stdout stays pure TSV for piping
     eprintln!("{}", format_pools_count(report.pools.len()));
+    if let Some(notes) = print_enrichment_notes(report) {
+        eprintln!("{notes}");
+    }
+}
+
+/// stderr note when swap enrichment was capped or partially failed.
+fn print_enrichment_notes(report: &PoolDiscoveryReport) -> Option<String> {
+    let e = report.enrichment.as_ref()?;
+    let mut parts = Vec::new();
+    if e.skipped_cap > 0 {
+        parts.push(format!(
+            "{} pool(s) not swap-enriched (enrichment cap)",
+            e.skipped_cap
+        ));
+    }
+    if e.skipped_non_base > 0 {
+        parts.push(format!(
+            "{} non-Base pool(s) skipped swap enrichment",
+            e.skipped_non_base
+        ));
+    }
+    if e.fetch_failures > 0 {
+        parts.push(format!(
+            "{} swap-enrichment fetch failure(s) (metrics N/A)",
+            e.fetch_failures
+        ));
+    }
+    if parts.is_empty() {
+        None
+    } else {
+        Some(format!("note: {}", parts.join("; ")))
+    }
 }
 
 /// Summary line for table mode (pool count after filter/rank/limit).
@@ -242,8 +297,24 @@ fn format_table_row(pool: &PoolMarketSnapshot, indexed_block: u64) -> String {
         display_symbol(&pool.token0.symbol),
         display_symbol(&pool.token1.symbol)
     );
+    let markout_30m = pool
+        .metrics
+        .composition
+        .as_ref()
+        .and_then(|c| c.markout_30m.as_ref())
+        .map(|h| h.pnl_usd);
+    let imbalance = pool
+        .metrics
+        .composition
+        .as_ref()
+        .and_then(|c| c.flow_imbalance);
+    let origins = pool
+        .metrics
+        .composition
+        .as_ref()
+        .and_then(|c| c.distinct_origin_count);
     format!(
-        "{}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}",
+        "{}\t{}\t{}\t{}\t{:.2}\t{:.2}\t{:.2}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
         pool.key.chain,
         pool.key.address,
         pair,
@@ -255,8 +326,19 @@ fn format_table_row(pool: &PoolMarketSnapshot, indexed_block: u64) -> String {
         format_optional_ratio(pool.metrics.volume_tvl_ratio, 4),
         format_optional_ratio(pool.metrics.fees_tvl_ratio, 6),
         format_optional_ratio(pool.metrics.gross_fee_apr_percent, 4),
+        format_optional_ratio(pool.metrics.net_edge_rate, 6),
+        format_optional_ratio(markout_30m, 4),
+        format_optional_ratio(imbalance, 4),
+        format_optional_count(origins),
         indexed_block,
     )
+}
+
+fn format_optional_count(value: Option<u64>) -> String {
+    match value {
+        Some(v) => v.to_string(),
+        None => "N/A".to_string(),
+    }
 }
 
 /// Fee tier ppm → percent string with two decimals (e.g. 3000 → `0.30%`).
@@ -303,6 +385,7 @@ mod tests {
                 rpc_head_block: 120,
             }],
             errors: Vec::new(),
+            enrichment: None,
             pools: vec![PoolMarketSnapshot {
                 key: PoolKey {
                     chain: ChainName::Base,
@@ -392,6 +475,24 @@ mod tests {
         assert!(row.contains("0.30%"));
         assert!(row.contains("99"));
         assert!(row.contains("base"));
+        // Unenriched: composition columns are N/A
+        assert!(row.contains("N/A"));
+        assert!(row.matches("N/A").count() >= 4);
+    }
+
+    #[test]
+    fn enrichment_notes_when_cap_bites() {
+        let mut report = sample_report();
+        report.enrichment = Some(crate::screening::EnrichmentSummary {
+            attempted: 50,
+            succeeded: 50,
+            skipped_cap: 12,
+            skipped_non_base: 0,
+            fetch_failures: 1,
+        });
+        let note = print_enrichment_notes(&report).expect("note");
+        assert!(note.contains("12 pool(s) not swap-enriched"));
+        assert!(note.contains("1 swap-enrichment fetch failure"));
     }
 
     #[test]
@@ -417,6 +518,7 @@ mod tests {
             ("volume", PoolSortBy::Volume),
             ("fees-tvl", PoolSortBy::FeesTvl),
             ("tvl", PoolSortBy::Tvl),
+            ("net-edge", PoolSortBy::NetEdge),
         ] {
             let cli = Cli::try_parse_from(["apogee", "screener", "--sort-by", flag]).expect(flag);
             match cli.command {
@@ -479,6 +581,7 @@ mod tests {
         let mut sources = Vec::new();
         let mut pools = Vec::new();
         let mut errors = Vec::new();
+        let mut enrichment = EnrichmentSummary::default();
         let result = accumulate_chain_result(
             false,
             ChainName::Base,
@@ -486,11 +589,13 @@ mod tests {
             &mut sources,
             &mut pools,
             &mut errors,
+            &mut enrichment,
         );
         assert!(result.is_err());
         assert_eq!(errors.len(), 1);
         assert_eq!(errors[0].chain, ChainName::Base);
         assert!(sources.is_empty());
+        assert_eq!(enrichment, EnrichmentSummary::default());
     }
 
     #[test]
@@ -498,6 +603,7 @@ mod tests {
         let mut sources = Vec::new();
         let mut pools = Vec::new();
         let mut errors = Vec::new();
+        let mut enrichment = EnrichmentSummary::default();
         accumulate_chain_result(
             true,
             ChainName::Base,
@@ -505,6 +611,7 @@ mod tests {
             &mut sources,
             &mut pools,
             &mut errors,
+            &mut enrichment,
         )
         .expect("ok");
         accumulate_chain_result(
@@ -514,6 +621,7 @@ mod tests {
             &mut sources,
             &mut pools,
             &mut errors,
+            &mut enrichment,
         )
         .expect("soft fail");
         assert_eq!(sources.len(), 1);
@@ -540,6 +648,7 @@ mod tests {
         let mut sources = Vec::new();
         let mut pools = Vec::new();
         let mut errors = Vec::new();
+        let mut enrichment = EnrichmentSummary::default();
         let mut second = sample_report();
         second.sources[0].chain = ChainName::Ethereum;
         second.pools[0].key.chain = ChainName::Ethereum;
@@ -550,6 +659,7 @@ mod tests {
             &mut sources,
             &mut pools,
             &mut errors,
+            &mut enrichment,
         )
         .unwrap();
         accumulate_chain_result(
@@ -559,10 +669,80 @@ mod tests {
             &mut sources,
             &mut pools,
             &mut errors,
+            &mut enrichment,
         )
         .unwrap();
         assert_eq!(sources.len(), 2);
         assert_eq!(pools.len(), 2);
         assert!(errors.is_empty());
+    }
+
+    #[test]
+    fn accumulate_merges_enrichment_summaries_across_chains() {
+        let mut sources = Vec::new();
+        let mut pools = Vec::new();
+        let mut errors = Vec::new();
+        let mut enrichment = EnrichmentSummary::default();
+
+        let mut base = sample_report();
+        base.enrichment = Some(EnrichmentSummary {
+            attempted: 3,
+            succeeded: 2,
+            skipped_cap: 1,
+            skipped_non_base: 0,
+            fetch_failures: 1,
+        });
+        let mut eth = sample_report();
+        eth.sources[0].chain = ChainName::Ethereum;
+        eth.pools[0].key.chain = ChainName::Ethereum;
+        eth.enrichment = Some(EnrichmentSummary {
+            attempted: 0,
+            succeeded: 0,
+            skipped_cap: 0,
+            skipped_non_base: 5,
+            fetch_failures: 0,
+        });
+
+        accumulate_chain_result(
+            true,
+            ChainName::Base,
+            Ok(base),
+            &mut sources,
+            &mut pools,
+            &mut errors,
+            &mut enrichment,
+        )
+        .unwrap();
+        accumulate_chain_result(
+            true,
+            ChainName::Ethereum,
+            Ok(eth),
+            &mut sources,
+            &mut pools,
+            &mut errors,
+            &mut enrichment,
+        )
+        .unwrap();
+
+        assert_eq!(enrichment.attempted, 3);
+        assert_eq!(enrichment.succeeded, 2);
+        assert_eq!(enrichment.skipped_cap, 1);
+        assert_eq!(enrichment.skipped_non_base, 5);
+        assert_eq!(enrichment.fetch_failures, 1);
+        assert!(enrichment.has_operator_notes());
+
+        let report = merge_and_rank_snapshots_with_errors(
+            sources,
+            pools,
+            10,
+            errors,
+            PoolSortBy::Apr,
+            Some(enrichment),
+        )
+        .unwrap();
+        let note = print_enrichment_notes(&report).expect("operator notes");
+        assert!(note.contains("enrichment cap"), "{note}");
+        assert!(note.contains("non-Base"), "{note}");
+        assert!(note.contains("fetch failure"), "{note}");
     }
 }

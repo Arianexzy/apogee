@@ -1,8 +1,8 @@
 //! Read-only pool discovery orchestration.
 //!
 //! Pipeline: resolve Subgraph source → fetch `_meta` → check freshness vs RPC
-//! head → fetch hourly rows → aggregate → policy filter → sort → optional limit →
-//! [`PoolDiscoveryReport`].
+//! head → fetch hourly rows → aggregate → policy filter → **swap enrich (Base)** →
+//! net-edge gate → sort → optional limit → [`PoolDiscoveryReport`].
 //!
 //! Prefer [`discover_pools_on_chain`] at production call sites: it validates the
 //! RPC chain ID and reads the head via a read-only Alloy provider before
@@ -15,19 +15,20 @@
 
 use std::future::Future;
 
+use alloy::primitives::Address;
 use alloy::providers::Provider;
 use chrono::{DateTime, Utc};
 use eyre::{Context, Result};
 
 use crate::{
     api::the_graph::{
-        PoolHourRecord, SubgraphDescriptor,
+        PoolHourRecord, PoolSwapRecord, SubgraphDescriptor,
         client::{SubgraphMeta, TheGraphClient},
-        fetch_pool_hours, hourly_window, uniswap_v3_descriptor,
+        fetch_pool_hours, fetch_pool_swaps, hourly_window, uniswap_v3_descriptor,
     },
     chains::{Chain, ChainName, validate_provider_chain},
     screening::{
-        aggregate_pool_hours, filter_snapshots,
+        aggregate_pool_hours, enrich_snapshots_with, filter_snapshots, passes_min_net_edge,
         policy::ScreeningPolicy,
         sort_pool_snapshots,
         types::{PoolDiscoveryReport, PoolMarketSnapshot, SourceMetadata},
@@ -126,6 +127,13 @@ pub async fn discover_pools(
             let meta = meta.clone();
             async move { fetch_pool_hours(client, &descriptor, &meta, lookback).await }
         },
+        |descriptor, meta, pool, window_start, window_end| {
+            let descriptor = descriptor.clone();
+            let meta = meta.clone();
+            async move {
+                fetch_pool_swaps(client, &descriptor, &meta, pool, window_start, window_end).await
+            }
+        },
     )
     .await
 }
@@ -141,16 +149,18 @@ pub fn merge_and_rank_snapshots(
     limit: usize,
     sort_by: crate::screening::PoolSortBy,
 ) -> Result<PoolDiscoveryReport> {
-    merge_and_rank_snapshots_with_errors(sources, pools, limit, Vec::new(), sort_by)
+    merge_and_rank_snapshots_with_errors(sources, pools, limit, Vec::new(), sort_by, None)
 }
 
-/// Like [`merge_and_rank_snapshots`], attaching per-chain discovery failures.
+/// Like [`merge_and_rank_snapshots`], attaching per-chain discovery failures and
+/// optional summed [`EnrichmentSummary`] from per-chain runs.
 pub fn merge_and_rank_snapshots_with_errors(
     sources: Vec<SourceMetadata>,
     mut pools: Vec<PoolMarketSnapshot>,
     limit: usize,
     errors: Vec<crate::screening::ChainDiscoveryError>,
     sort_by: crate::screening::PoolSortBy,
+    enrichment: Option<crate::screening::types::EnrichmentSummary>,
 ) -> Result<PoolDiscoveryReport> {
     if limit == 0 {
         eyre::bail!("limit must be >= 1");
@@ -164,22 +174,26 @@ pub fn merge_and_rank_snapshots_with_errors(
         sources,
         pools,
         errors,
+        enrichment,
     })
 }
 
 /// Full discovery pipeline with injectable Subgraph I/O (unit tests).
-async fn discover_pools_with<FetchMeta, FetchHours, MetaFut, HoursFut>(
+async fn discover_pools_with<FetchMeta, FetchHours, FetchSwaps, MetaFut, HoursFut, SwapsFut>(
     request: DiscoveryRequest,
     policy: &ScreeningPolicy,
     rpc_head_block: u64,
     mut fetch_meta: FetchMeta,
     mut fetch_hours: FetchHours,
+    mut fetch_swaps: FetchSwaps,
 ) -> Result<PoolDiscoveryReport>
 where
     FetchMeta: FnMut(&str) -> MetaFut,
     MetaFut: Future<Output = Result<SubgraphMeta>>,
     FetchHours: FnMut(&SubgraphDescriptor, &SubgraphMeta, u32) -> HoursFut,
     HoursFut: Future<Output = Result<Vec<PoolHourRecord>>>,
+    FetchSwaps: FnMut(&SubgraphDescriptor, &SubgraphMeta, Address, i64, i64) -> SwapsFut,
+    SwapsFut: Future<Output = Result<Vec<PoolSwapRecord>>>,
 {
     validate_request(request)?;
 
@@ -199,14 +213,41 @@ where
         .await
         .wrap_err_with(|| format!("failed to fetch poolHourDatas for {}", request.chain))?;
 
-    let (window_start, window_end) =
+    // Hour-aligned bounds for poolHourDatas aggregation only.
+    let (window_start, window_end_hour) =
         hourly_window(meta.block_timestamp_unix, request.lookback_hours)?;
 
-    let pools = aggregate_pool_hours(&hours, window_start, window_end, request.lookback_hours)
-        .wrap_err("failed to aggregate pool hours")?;
+    let pools = aggregate_pool_hours(
+        &hours,
+        window_start,
+        window_end_hour,
+        request.lookback_hours,
+    )
+    .wrap_err("failed to aggregate pool hours")?;
 
     let source = build_source_metadata(&descriptor, &meta, rpc_head_block)?;
     let mut pools = filter_snapshots(policy, &pools, source.indexed_at);
+
+    // Swap / composition window: same start as hours, but end is the indexed tip
+    // second (not the hour floor). Using the hour floor as timestamp_lte drops
+    // nearly all activity in the open tip hour while fees still include that bucket.
+    let swap_window_end = meta.block_timestamp_unix;
+
+    let enrichment = enrich_snapshots_with(
+        &mut pools,
+        policy,
+        request.chain,
+        window_start,
+        swap_window_end,
+        |pool_addr, start, end| {
+            let descriptor = &descriptor;
+            let meta = &meta;
+            fetch_swaps(descriptor, meta, pool_addr, start, end)
+        },
+    )
+    .await;
+
+    pools.retain(|p| passes_min_net_edge(&p.metrics, policy.min_net_edge_rate));
     sort_pool_snapshots(&mut pools, request.sort_by);
     let pools = match request.limit {
         Some(limit) => apply_discovery_limit(pools, limit)?,
@@ -217,6 +258,7 @@ where
         sources: vec![source],
         pools,
         errors: Vec::new(),
+        enrichment: Some(enrichment),
     })
 }
 
@@ -392,6 +434,7 @@ mod tests {
             min_gross_fee_apr_percent: None,
             min_fees_tvl_ratio: None,
             min_net_edge_rate: None,
+            enrichment_cap: 50,
         }
     }
 
@@ -435,6 +478,7 @@ mod tests {
             rpc_head,
             |_id| async move { Ok(sample_meta(indexed)) },
             |_descriptor, _meta, _lookback| async move { Ok(Vec::new()) },
+            |_d, _m, _p, _s, _e| async move { Ok(Vec::new()) },
         )
         .await
         .expect("discover");
@@ -485,6 +529,7 @@ mod tests {
                 let hours = vec![sample_hour(key_low, 1.0), sample_hour(key_high, 20.0)];
                 async move { Ok(hours) }
             },
+            |_d, _m, _p, _s, _e| async move { Ok(Vec::new()) },
         )
         .await
         .expect("discover");
@@ -525,6 +570,7 @@ mod tests {
             min_gross_fee_apr_percent: None,
             min_fees_tvl_ratio: None,
             min_net_edge_rate: None,
+            enrichment_cap: 50,
         };
 
         let report = discover_pools_with(
@@ -539,6 +585,7 @@ mod tests {
                 good.tvl_usd = 10_000.0;
                 async move { Ok(vec![junk, good]) }
             },
+            |_d, _m, _p, _s, _e| async move { Ok(Vec::new()) },
         )
         .await
         .expect("discover");
@@ -569,6 +616,7 @@ mod tests {
                 hours_called = true;
                 async move { Ok(Vec::new()) }
             },
+            |_d, _m, _p, _s, _e| async move { Ok(Vec::new()) },
         )
         .await
         .expect_err("stale");
@@ -599,6 +647,7 @@ mod tests {
                 async move { Ok(sample_meta(1_000)) }
             },
             |_d, _m, _l| async move { Ok(Vec::new()) },
+            |_d, _m, _p, _s, _e| async move { Ok(Vec::new()) },
         )
         .await
         .expect_err("no source");
@@ -693,6 +742,7 @@ mod tests {
                 message: "no allocations".into(),
             }],
             crate::screening::PoolSortBy::Apr,
+            None,
         )
         .expect("merge");
         assert_eq!(report.pools.len(), 1);

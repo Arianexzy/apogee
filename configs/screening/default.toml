@@ -33,6 +33,11 @@ lookback_hours = 24
 limit = 500
 
 [filters]
+# Max pools to swap-enrich per chain after junk/edge filters (Base only in v1).
+# Prefer micro-TVL band ($20k–$500k) by volume, then out-of-band by volume.
+# (filter section — enrichment_cap is a filter-stage budget)
+enrichment_cap = 50
+
 # --- Junk floors (drop trash) ---
 
 # Minimum latest-window TVL (USD).
@@ -61,12 +66,12 @@ min_transaction_count = 25
 # (R6/R7 two-stage landing); then this floor is removed from shipped defaults.
 min_gross_fee_apr_percent = 50.0
 
+# Optional: minimum non-annualized fees_usd/tvl_usd over the window.
+# Roughly related to APR: for 24h lookback, fees/tvl ≈ APR% / (365 * 100).
+# min_fees_tvl_ratio = 0.001
+
 # Net-edge floor: window rate (fees + 30m markout PnL) / TVL — not APR percent.
 # 0.0 means fees must at least cover estimated markout PnL when composition is
 # present. Applied **after** swap enrichment (not in junk filters). Omit the key
 # in a custom policy to disable. Retune after the first validation run.
 min_net_edge_rate = 0.0
-
-# Optional: minimum non-annualized fees_usd/tvl_usd over the window.
-# Roughly related to APR: for 24h lookback, fees/tvl ≈ APR% / (365 * 100).
-# min_fees_tvl_ratio = 0.001
