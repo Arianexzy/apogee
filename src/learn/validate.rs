@@ -17,8 +17,7 @@ use crate::{
     screening::{
         MICRO_TVL_BAND_MAX_USD, MICRO_TVL_BAND_MIN_USD, ScreeningPolicy, aggregate_pool_hours,
         apply_swaps_to_pool, check_subgraph_freshness, filter_snapshots, resolve_rpc_head,
-        select_enrichment_targets,
-        types::PoolKey,
+        select_enrichment_targets, types::PoolKey,
     },
 };
 
@@ -34,8 +33,13 @@ pub const VALIDATE_WINDOW_SECS: i64 = 24 * 3600;
 /// Half-width of the reference range as a fractional price move (±5%).
 pub const REFERENCE_RANGE_FRAC: f64 = 0.05;
 
-/// Unit liquidity for the pure walk (cancels in relative inventory terms).
-const UNIT_LIQUIDITY: f64 = 1.0;
+/// Virtual liquidity for the pure walk.
+///
+/// Sized like a full Uniswap L unit (`1e18`) so raw geometric amounts remain
+/// meaningful after conversion to human token1 (`/ 10^decimals1`) and USD.
+/// Relative ordering across pools is what Spearman needs; absolute notional is
+/// synthetic.
+const UNIT_LIQUIDITY: f64 = 1e18;
 
 // ---------------------------------------------------------------------------
 // Windows
@@ -98,10 +102,27 @@ pub fn hour_bounds_for_half_open(
     let window_end = (end_exclusive - 1).div_euclid(3600).saturating_mul(3600);
     let span = i64::from(lookback_hours - 1).saturating_mul(3600);
     let window_start = window_end.saturating_sub(span);
-    if window_start < start_exclusive_lower.div_euclid(3600).saturating_mul(3600) {
-        // Still valid aggregate window; fees may slightly overhang — acceptable for v1.
-    }
+    let _ = start_exclusive_lower; // half-open lower is enforced by the second window, not hours
     Ok((window_start, window_end))
+}
+
+/// `poolHourDatas` lookback so the ranking window's earliest hour is included.
+///
+/// [`fetch_pool_hours`] uses [`hourly_window`]: `N` buckets only reach
+/// `floor(tip) − (N−1)h`. When tip is hour-aligned, ranking needs the hour at
+/// `tip−48h`, so `N = 49` — not 48.
+#[must_use]
+pub fn validation_hours_lookback(tip_unix: i64) -> u32 {
+    let windows = validation_windows(tip_unix);
+    let (rank_h_start, _) =
+        hour_bounds_for_half_open(windows.ranking_start, windows.ranking_end, 24)
+            .unwrap_or((tip_unix - 2 * VALIDATE_WINDOW_SECS, tip_unix));
+    let floor_tip = tip_unix.div_euclid(3600).saturating_mul(3600);
+    let hours_back = floor_tip.saturating_sub(rank_h_start).div_euclid(3600);
+    // N buckets cover (N-1) hours back from floor_tip inclusive of floor_tip.
+    u32::try_from(hours_back.saturating_add(1))
+        .unwrap_or(49)
+        .max(48)
 }
 
 // ---------------------------------------------------------------------------
@@ -131,8 +152,7 @@ pub fn place_reference_range(spot_tick: i32, tick_spacing: i32) -> Option<(i32, 
         return None;
     }
     // ±5% in price space → tick half-width via 1.0001^Δ = 1 + frac.
-    let delta =
-        ((1.0 + REFERENCE_RANGE_FRAC).ln() / 1.0001_f64.ln()).round() as i32;
+    let delta = ((1.0 + REFERENCE_RANGE_FRAC).ln() / 1.0001_f64.ln()).round() as i32;
     if delta <= 0 {
         return None;
     }
@@ -182,11 +202,41 @@ fn sqrt_price_at_tick(tick: i32) -> f64 {
     1.0001_f64.powf(f64::from(tick) / 2.0)
 }
 
-/// Inventory value in token1 geometric units at `tick`.
+/// Human token1-per-token0 mid from a Uniswap tick (matches [`crate::utils::tick_math::tick_to_price`]).
+///
+/// Raw `1.0001^tick` is adjusted by `10^(decimals0 − decimals1)` so it is
+/// commensurate with Subgraph human `amount0` / `amount1`.
 #[must_use]
-pub fn inventory_value_token1(tick: i32, amount0: f64, amount1: f64) -> f64 {
+pub fn human_price_token1_per_token0(
+    tick: i32,
+    decimals_token0: u8,
+    decimals_token1: u8,
+) -> Option<f64> {
+    let raw = 1.0001_f64.powi(tick);
+    if !raw.is_finite() || raw <= 0.0 {
+        return None;
+    }
+    let exponent = f64::from(decimals_token0) - f64::from(decimals_token1);
+    let price = raw * 10f64.powf(exponent);
+    if price.is_finite() && price > 0.0 {
+        Some(price)
+    } else {
+        None
+    }
+}
+
+/// Inventory value in **raw geometric** token1 units at `tick` (amounts from
+/// [`position_amounts`], which use raw sqrt-price space).
+#[must_use]
+pub fn inventory_value_token1_raw(tick: i32, amount0: f64, amount1: f64) -> f64 {
     let price = 1.0001_f64.powi(tick);
     amount1 + amount0 * price
+}
+
+/// Convert raw geometric token1 inventory to human token1 units.
+#[must_use]
+pub fn raw_token1_to_human(raw_token1: f64, decimals_token1: u8) -> f64 {
+    raw_token1 / 10f64.powi(i32::from(decimals_token1))
 }
 
 /// True when the pool tick is inside the reference range (active LP).
@@ -217,8 +267,10 @@ pub struct WalkOutcome {
 /// - No scoring swaps, missing start tick, bad spacing, or non-finite fees → `None`
 ///   (unscoreable, not zero — R8).
 /// - `fees_attributed_usd = window_fees_usd * in_range_volume_share` (no active-liq share).
-/// - Inventory valued in token1 geometric units, converted to USD via the last
-///   scoring swap's implied token1 USD (falls back to start-context swap).
+/// - Inventory: raw geometric L=1 amounts → human token1 via `decimals_token1`,
+///   then USD via the last scoring swap's implied human token1 price (falls back
+///   to the start-context swap). Tick→price uses token decimals (not raw
+///   `1.0001^tick` alone).
 #[must_use]
 pub fn walk_reference_position(
     swaps: &[PoolSwapRecord],
@@ -226,6 +278,8 @@ pub fn walk_reference_position(
     scoring_end: i64,
     window_fees_usd: f64,
     fee_tier_ppm: u32,
+    decimals_token0: u8,
+    decimals_token1: u8,
 ) -> Option<WalkOutcome> {
     if scoring_end <= scoring_start {
         return None;
@@ -260,11 +314,11 @@ pub fn walk_reference_position(
     }
 
     let (a0_start, a1_start) = position_amounts(start_tick, lower, upper, UNIT_LIQUIDITY);
-    let v_start = inventory_value_token1(start_tick, a0_start, a1_start);
+    let v_start_raw = inventory_value_token1_raw(start_tick, a0_start, a1_start);
 
     let end_tick = scoring.last()?.tick;
     let (a0_end, a1_end) = position_amounts(end_tick, lower, upper, UNIT_LIQUIDITY);
-    let v_end = inventory_value_token1(end_tick, a0_end, a1_end);
+    let v_end_raw = inventory_value_token1_raw(end_tick, a0_end, a1_end);
 
     let mut vol_in = 0.0_f64;
     let mut vol_all = 0.0_f64;
@@ -285,9 +339,11 @@ pub fn walk_reference_position(
         return None;
     }
 
-    let usd_per_token1 = usd_per_token1_from_swap(scoring.last()?)
-        .or_else(|| usd_per_token1_from_swap(start_swap))?;
-    let inventory_pnl_usd = (v_end - v_start) * usd_per_token1;
+    let usd_per_human_token1 =
+        usd_per_token1_from_swap(scoring.last()?, decimals_token0, decimals_token1)
+            .or_else(|| usd_per_token1_from_swap(start_swap, decimals_token0, decimals_token1))?;
+    let inventory_pnl_human_token1 = raw_token1_to_human(v_end_raw - v_start_raw, decimals_token1);
+    let inventory_pnl_usd = inventory_pnl_human_token1 * usd_per_human_token1;
     if !inventory_pnl_usd.is_finite() {
         return None;
     }
@@ -312,17 +368,27 @@ pub fn walk_reference_position(
     })
 }
 
-fn usd_per_token1_from_swap(s: &PoolSwapRecord) -> Option<f64> {
+/// Implied USD per **human** token1 from a Subgraph swap (decimal-aware mid).
+fn usd_per_token1_from_swap(
+    s: &PoolSwapRecord,
+    decimals_token0: u8,
+    decimals_token1: u8,
+) -> Option<f64> {
     if !s.amount_usd.is_finite() || s.amount_usd <= 0.0 {
         return None;
     }
-    let price = 1.0001_f64.powi(s.tick);
+    let price = human_price_token1_per_token0(s.tick, decimals_token0, decimals_token1)?;
+    // amount0/amount1 are already human decimals from the Subgraph parser.
     let token1_equiv = s.amount0.abs() * price + s.amount1.abs();
     if token1_equiv <= 0.0 {
         return None;
     }
     let u = s.amount_usd / token1_equiv;
-    if u.is_finite() && u > 0.0 { Some(u) } else { None }
+    if u.is_finite() && u > 0.0 {
+        Some(u)
+    } else {
+        None
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -387,33 +453,41 @@ fn pearson(x: &[f64], y: &[f64]) -> Option<f64> {
     if r.is_finite() { Some(r) } else { None }
 }
 
-/// Compare ranking metrics against outcomes; refuse statistics below min pools.
+/// Compare net-edge vs APR against the **same** outcome vector (paired universe).
+///
+/// `net_edge`, `apr`, and `outcome` must be the same length and order (one row
+/// per pool that has finite net edge, finite APR, and a walk score). Refusing
+/// to mix subsets prevents `NetEdgeOutranks` on incomparable samples.
 #[must_use]
-pub fn compare_rankings(
+pub fn compare_paired_rankings(
     net_edge: &[f64],
-    outcomes_for_net_edge: &[f64],
     apr: &[f64],
-    outcomes_for_apr: &[f64],
+    outcome: &[f64],
     min_pools: usize,
 ) -> RankingComparison {
-    let ne_n = net_edge.len();
-    let apr_n = apr.len();
-    let net_edge_rho = if ne_n >= min_pools {
-        spearman_rho(net_edge, outcomes_for_net_edge)
+    let n = outcome.len();
+    if net_edge.len() != n || apr.len() != n {
+        return RankingComparison {
+            net_edge_rho: None,
+            apr_rho: None,
+            sample_size: n.min(net_edge.len()).min(apr.len()),
+            verdict: ValidateVerdict::InsufficientSample {
+                needed: min_pools,
+                sample_size: n.min(net_edge.len()).min(apr.len()),
+            },
+        };
+    }
+
+    let (net_edge_rho, apr_rho) = if n >= min_pools {
+        (spearman_rho(net_edge, outcome), spearman_rho(apr, outcome))
     } else {
-        None
-    };
-    let apr_rho = if apr_n >= min_pools {
-        spearman_rho(apr, outcomes_for_apr)
-    } else {
-        None
+        (None, None)
     };
 
     let verdict = match (net_edge_rho, apr_rho) {
         (None, _) | (_, None) => ValidateVerdict::InsufficientSample {
             needed: min_pools,
-            net_edge_sample: ne_n,
-            apr_sample: apr_n,
+            sample_size: n,
         },
         (Some(ne), Some(apr_r)) => {
             if ne > apr_r {
@@ -427,8 +501,7 @@ pub fn compare_rankings(
     RankingComparison {
         net_edge_rho,
         apr_rho,
-        net_edge_sample: ne_n,
-        apr_sample: apr_n,
+        sample_size: n,
         verdict,
     }
 }
@@ -437,19 +510,15 @@ pub fn compare_rankings(
 pub struct RankingComparison {
     pub net_edge_rho: Option<f64>,
     pub apr_rho: Option<f64>,
-    pub net_edge_sample: usize,
-    pub apr_sample: usize,
+    /// Pools in the joint (net edge ∧ APR ∧ walk) sample used for both rhos.
+    pub sample_size: usize,
     pub verdict: ValidateVerdict,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum ValidateVerdict {
-    InsufficientSample {
-        needed: usize,
-        net_edge_sample: usize,
-        apr_sample: usize,
-    },
+    InsufficientSample { needed: usize, sample_size: usize },
     NetEdgeOutranks,
     AprOutranksOrTie,
 }
@@ -519,11 +588,7 @@ pub async fn run_validate(policy_path: &str, json: bool) -> Result<ValidateRepor
         .subgraph_meta(descriptor.subgraph_id.as_str())
         .await
         .wrap_err("subgraph _meta")?;
-    check_subgraph_freshness(
-        meta.block_number,
-        rpc_head,
-        descriptor.max_index_lag_blocks,
-    )?;
+    check_subgraph_freshness(meta.block_number, rpc_head, descriptor.max_index_lag_blocks)?;
 
     let tip = meta.block_timestamp_unix;
     let windows = validation_windows(tip);
@@ -531,13 +596,14 @@ pub async fn run_validate(policy_path: &str, json: bool) -> Result<ValidateRepor
         eyre::bail!("internal: validation windows overlap");
     }
 
-    // 48h of hours from tip (covers ranking + scoring fee buckets).
-    let hours = fetch_pool_hours(&client, &descriptor, &meta, 48)
+    let (rank_h_start, rank_h_end) =
+        hour_bounds_for_half_open(windows.ranking_start, windows.ranking_end, 24)?;
+    // Derive lookback so ranking's earliest hour is covered (49 when tip hour-aligned).
+    let hours_lookback = validation_hours_lookback(tip);
+    let hours = fetch_pool_hours(&client, &descriptor, &meta, hours_lookback)
         .await
         .wrap_err("fetch pool hours")?;
 
-    let (rank_h_start, rank_h_end) =
-        hour_bounds_for_half_open(windows.ranking_start, windows.ranking_end, 24)?;
     let rank_hours: Vec<PoolHourRecord> = hours
         .iter()
         .filter(|h| h.period_start_unix >= rank_h_start && h.period_start_unix <= rank_h_end)
@@ -561,7 +627,10 @@ pub async fn run_validate(policy_path: &str, json: bool) -> Result<ValidateRepor
     let enrichment_attempted = targets.len();
 
     // Ranking-window swap enrich (Base).
-    let rank_swap_end = windows.ranking_end.saturating_sub(1).max(windows.ranking_start);
+    let rank_swap_end = windows
+        .ranking_end
+        .saturating_sub(1)
+        .max(windows.ranking_start);
     for &idx in &targets {
         let addr = rank_snaps[idx].key.address;
         match fetch_pool_swaps(
@@ -607,19 +676,31 @@ pub async fn run_validate(policy_path: &str, json: bool) -> Result<ValidateRepor
         .map(|s| (s.key, s.metrics.fees_usd))
         .collect();
 
+    // Joint universe only: finite net edge ∧ finite APR ∧ walk score (same n for both rhos).
     let mut ne_x = Vec::new();
-    let mut ne_y = Vec::new();
     let mut apr_x = Vec::new();
-    let mut apr_y = Vec::new();
+    let mut outcome_y = Vec::new();
     let mut scoreable = 0_usize;
 
-    let score_swap_end = windows.scoring_end.saturating_sub(1).max(windows.scoring_start);
+    let score_swap_end = windows
+        .scoring_end
+        .saturating_sub(1)
+        .max(windows.scoring_start);
     // Include a pre-window buffer so start tick is available.
     let score_fetch_start = windows.scoring_start.saturating_sub(VALIDATE_WINDOW_SECS);
 
     for &idx in &targets {
         let pool = &rank_snaps[idx];
         let addr = pool.key.address;
+        let (Some(ne), Some(apr)) = (
+            pool.metrics.net_edge_rate,
+            pool.metrics.gross_fee_apr_percent,
+        ) else {
+            continue;
+        };
+        if !ne.is_finite() || !apr.is_finite() {
+            continue;
+        }
         let fees = match score_fees.get(&pool.key) {
             Some(&f) if f.is_finite() => f,
             _ => continue,
@@ -646,21 +727,18 @@ pub async fn run_validate(policy_path: &str, json: bool) -> Result<ValidateRepor
             windows.scoring_end,
             fees,
             pool.fee_tier_ppm,
+            pool.token0.decimals,
+            pool.token1.decimals,
         ) else {
             continue;
         };
         scoreable += 1;
-        if let Some(ne) = pool.metrics.net_edge_rate {
-            ne_x.push(ne);
-            ne_y.push(walk.outcome_score);
-        }
-        if let Some(apr) = pool.metrics.gross_fee_apr_percent {
-            apr_x.push(apr);
-            apr_y.push(walk.outcome_score);
-        }
+        ne_x.push(ne);
+        apr_x.push(apr);
+        outcome_y.push(walk.outcome_score);
     }
 
-    let comparison = compare_rankings(&ne_x, &ne_y, &apr_x, &apr_y, VALIDATE_MIN_POOLS);
+    let comparison = compare_paired_rankings(&ne_x, &apr_x, &outcome_y, VALIDATE_MIN_POOLS);
     let report = ValidateReport {
         chain: ChainName::Base,
         windows,
@@ -696,17 +774,25 @@ fn print_validate_text(report: &ValidateReport) {
         "scoring window:  [{}, {})",
         report.windows.scoring_start, report.windows.scoring_end
     );
-    println!("candidates after junk filters: {}", report.candidates_after_junk);
-    println!("enrichment attempted:          {}", report.enrichment_attempted);
+    println!(
+        "candidates after junk filters: {}",
+        report.candidates_after_junk
+    );
+    println!(
+        "enrichment attempted:          {}",
+        report.enrichment_attempted
+    );
     println!("scoreable pools:               {}", report.scoreable_pools);
     println!(
-        "net-edge sample / rho:          {} / {}",
-        report.comparison.net_edge_sample,
+        "paired sample size:             {}",
+        report.comparison.sample_size
+    );
+    println!(
+        "net-edge Spearman rho:          {}",
         fmt_rho(report.comparison.net_edge_rho)
     );
     println!(
-        "apr sample / rho:               {} / {}",
-        report.comparison.apr_sample,
+        "apr Spearman rho:               {}",
         fmt_rho(report.comparison.apr_rho)
     );
     println!("verdict: {}", format_verdict(&report.comparison.verdict));
@@ -724,10 +810,9 @@ fn format_verdict(v: &ValidateVerdict) -> String {
     match v {
         ValidateVerdict::InsufficientSample {
             needed,
-            net_edge_sample,
-            apr_sample,
+            sample_size,
         } => format!(
-            "insufficient sample (need {needed}; net-edge n={net_edge_sample}, apr n={apr_sample})"
+            "insufficient sample (need {needed} paired pools with net edge + APR + walk; got {sample_size})"
         ),
         ValidateVerdict::NetEdgeOutranks => {
             "net edge outranks gross APR on this window (capital gate may consider net-edge sort)"
@@ -750,9 +835,16 @@ mod tests {
     use super::*;
     use crate::api::the_graph::uniswap_v3::PoolSwapRecord;
 
+    const D0: u8 = 18;
+    const D1: u8 = 18;
+
     fn swap(ts: i64, tick: i32, usd: f64, log: u64) -> PoolSwapRecord {
-        // amount0/amount1 chosen so token1_equiv is well-defined at tick.
-        let price = 1.0001_f64.powi(tick);
+        swap_dec(ts, tick, usd, log, D0, D1)
+    }
+
+    fn swap_dec(ts: i64, tick: i32, usd: f64, log: u64, d0: u8, d1: u8) -> PoolSwapRecord {
+        // Human amount0/amount1 with decimal-aware mid (Subgraph shape).
+        let price = human_price_token1_per_token0(tick, d0, d1).unwrap_or(1.0);
         PoolSwapRecord {
             entity_id: format!("{ts}-{log}"),
             pool: address!("0x00000000000000000000000000000000000000aa"),
@@ -760,11 +852,21 @@ mod tests {
             tick,
             amount_usd: usd,
             amount0: 1.0,
-            amount1: price, // ~1 token0 + matching token1 in token1 terms
+            amount1: price,
             origin: address!("0x0000000000000000000000000000000000000b01"),
             log_index: log,
             taker_direction: if tick >= 0 { 1 } else { -1 },
         }
+    }
+
+    fn walk(
+        swaps: &[PoolSwapRecord],
+        start: i64,
+        end: i64,
+        fees: f64,
+        fee_tier: u32,
+    ) -> Option<WalkOutcome> {
+        walk_reference_position(swaps, start, end, fees, fee_tier, D0, D1)
     }
 
     #[test]
@@ -800,8 +902,7 @@ mod tests {
         for (i, ts) in (score_start..score_end).step_by(100).enumerate() {
             swaps.push(swap(ts, 0, 10.0, i as u64 + 1));
         }
-        let out = walk_reference_position(&swaps, score_start, score_end, 100.0, 3000)
-            .expect("scoreable");
+        let out = walk(&swaps, score_start, score_end, 100.0, 3000).expect("scoreable");
         assert!((out.in_range_volume_share - 1.0).abs() < 1e-9);
         assert!((out.fees_attributed_usd - 100.0).abs() < 1e-6);
         // Flat path → inventory PnL ~ 0
@@ -817,12 +918,15 @@ mod tests {
         for (i, ts) in (score_start..score_end).step_by(100).enumerate() {
             swaps.push(swap(ts, 50_000, 10.0, i as u64 + 1));
         }
-        let out = walk_reference_position(&swaps, score_start, score_end, 80.0, 3000)
-            .expect("scoreable");
+        let out = walk(&swaps, score_start, score_end, 80.0, 3000).expect("scoreable");
         assert!(out.in_range_volume_share.abs() < 1e-12);
         assert!(out.fees_attributed_usd.abs() < 1e-9);
         // Moved from in-range composition at 0 to fully token1 above range.
         assert!(out.inventory_pnl_usd.is_finite());
+        assert!(
+            out.inventory_pnl_usd.abs() > 1e-18,
+            "inventory must move when path leaves the range"
+        );
     }
 
     #[test]
@@ -835,8 +939,7 @@ mod tests {
         swaps.push(swap(1_150, 0, 50.0, 2));
         swaps.push(swap(1_250, 50_000, 50.0, 3));
         swaps.push(swap(1_350, 50_000, 50.0, 4));
-        let out = walk_reference_position(&swaps, score_start, score_end, 100.0, 3000)
-            .expect("scoreable");
+        let out = walk(&swaps, score_start, score_end, 100.0, 3000).expect("scoreable");
         assert!((out.in_range_volume_share - 0.5).abs() < 1e-9);
         assert!((out.fees_attributed_usd - 50.0).abs() < 1e-6);
     }
@@ -849,21 +952,58 @@ mod tests {
         let mut swaps = vec![swap(score_start - 1, 0, 10.0, 0)];
         let ticks = [0, 200, 400, 600, 800, 5_000];
         for (i, &t) in ticks.iter().enumerate() {
-            swaps.push(swap(score_start + 50 * (i as i64 + 1), t, 10.0, i as u64 + 1));
+            swaps.push(swap(
+                score_start + 50 * (i as i64 + 1),
+                t,
+                10.0,
+                i as u64 + 1,
+            ));
         }
-        let out = walk_reference_position(&swaps, score_start, score_end, 10.0, 3000)
-            .expect("scoreable");
+        let out = walk(&swaps, score_start, score_end, 10.0, 3000).expect("scoreable");
         let (a0_end, a1_end) =
             position_amounts(out.end_tick, out.tick_lower, out.tick_upper, UNIT_LIQUIDITY);
         assert!(a0_end.abs() < 1e-9, "above range holds no token0");
         assert!(a1_end > 0.0);
         assert!(out.inventory_pnl_usd.is_finite());
+        assert!(out.inventory_pnl_usd.abs() > 1e-18);
     }
 
     #[test]
     fn no_scoring_swaps_is_unscoreable_not_zero() {
         let swaps = vec![swap(500, 0, 10.0, 0)]; // only before window
-        assert!(walk_reference_position(&swaps, 1_000, 2_000, 50.0, 3000).is_none());
+        assert!(walk(&swaps, 1_000, 2_000, 50.0, 3000).is_none());
+    }
+
+    #[test]
+    fn human_price_applies_token_decimals() {
+        // tick 0: raw price 1; 6/18 pair → human = 1 * 10^(6-18) = 1e-12
+        let p = human_price_token1_per_token0(0, 6, 18).unwrap();
+        assert!((p - 1e-12).abs() / 1e-12 < 1e-9);
+        let p18 = human_price_token1_per_token0(0, 18, 18).unwrap();
+        assert!((p18 - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn usd_scale_differs_for_6_18_vs_18_18_on_same_swaps() {
+        let score_start = 1_000;
+        let score_end = 2_000;
+        // Build swaps with 18/18 human amounts; walk with wrong-looking 6/18 should
+        // not match the 18/18 outcome when inventory moves.
+        let mut swaps_18 = vec![swap_dec(score_start - 1, 0, 10.0, 0, 18, 18)];
+        for (i, ts) in (score_start..score_end).step_by(200).enumerate() {
+            swaps_18.push(swap_dec(ts, 5_000, 10.0, i as u64 + 1, 18, 18));
+        }
+        let out_18 = walk_reference_position(&swaps_18, score_start, score_end, 10.0, 3000, 18, 18)
+            .expect("18/18");
+        // Same raw tick/amounts but interpret as 6/18 human mid — USD/token1 changes.
+        let out_6_18 =
+            walk_reference_position(&swaps_18, score_start, score_end, 10.0, 3000, 6, 18)
+                .expect("6/18");
+        assert!(
+            (out_18.inventory_pnl_usd - out_6_18.inventory_pnl_usd).abs() > 1e-12
+                || (out_18.outcome_score - out_6_18.outcome_score).abs() > 1e-12,
+            "decimals must affect inventory USD scale"
+        );
     }
 
     #[test]
@@ -876,9 +1016,10 @@ mod tests {
 
     #[test]
     fn spearman_refuses_tiny_sample_in_compare() {
-        let c = compare_rankings(&[1.0], &[2.0], &[1.0], &[2.0], VALIDATE_MIN_POOLS);
+        let c = compare_paired_rankings(&[1.0], &[2.0], &[3.0], VALIDATE_MIN_POOLS);
         assert!(c.net_edge_rho.is_none());
         assert!(c.apr_rho.is_none());
+        assert_eq!(c.sample_size, 1);
         assert!(matches!(
             c.verdict,
             ValidateVerdict::InsufficientSample { .. }
@@ -887,19 +1028,77 @@ mod tests {
 
     #[test]
     fn compare_net_edge_outranks_when_rho_higher() {
-        // 20 points: net_edge perfect, apr inverse
+        // 20 points: net_edge perfect, apr inverse — same paired universe
         let n = VALIDATE_MIN_POOLS;
         let outcomes: Vec<f64> = (0..n).map(|i| i as f64).collect();
         let ne: Vec<f64> = outcomes.clone();
         let apr: Vec<f64> = (0..n).map(|i| (n - 1 - i) as f64).collect();
-        let c = compare_rankings(&ne, &outcomes, &apr, &outcomes, n);
+        let c = compare_paired_rankings(&ne, &apr, &outcomes, n);
+        assert_eq!(c.sample_size, n);
         assert_eq!(c.verdict, ValidateVerdict::NetEdgeOutranks);
         assert!(c.net_edge_rho.unwrap() > c.apr_rho.unwrap());
     }
 
     #[test]
+    fn compare_apr_outranks_or_tie() {
+        let n = VALIDATE_MIN_POOLS;
+        let outcomes: Vec<f64> = (0..n).map(|i| i as f64).collect();
+        let ne: Vec<f64> = (0..n).map(|i| (n - 1 - i) as f64).collect();
+        let apr: Vec<f64> = outcomes.clone();
+        let c = compare_paired_rankings(&ne, &apr, &outcomes, n);
+        assert_eq!(c.verdict, ValidateVerdict::AprOutranksOrTie);
+    }
+
+    #[test]
+    fn compare_rejects_length_mismatch_as_insufficient() {
+        let c = compare_paired_rankings(&[1.0, 2.0], &[1.0], &[1.0, 2.0], 2);
+        assert!(matches!(
+            c.verdict,
+            ValidateVerdict::InsufficientSample { .. }
+        ));
+        assert!(c.net_edge_rho.is_none());
+    }
+
+    #[test]
+    fn hour_aligned_tip_needs_49_hour_lookback() {
+        let tip = 1_700_000_000_i64 - (1_700_000_000_i64 % 3600); // exact hour boundary
+        assert_eq!(tip % 3600, 0, "fixture tip must be hour-aligned");
+        let n = validation_hours_lookback(tip);
+        assert!(n >= 49, "hour-aligned tip needs N>=49, got {n}");
+        let windows = validation_windows(tip);
+        let (rank_h_start, _) =
+            hour_bounds_for_half_open(windows.ranking_start, windows.ranking_end, 24).unwrap();
+        // hourly_window start for N must reach rank_h_start
+        let floor_tip = tip.div_euclid(3600) * 3600;
+        let fetch_start = floor_tip - i64::from(n - 1) * 3600;
+        assert!(
+            fetch_start <= rank_h_start,
+            "fetch_start {fetch_start} must cover rank_h_start {rank_h_start}"
+        );
+        // 48 would miss the oldest ranking hour on this tip shape.
+        let fetch_start_48 = floor_tip - 47 * 3600;
+        assert!(
+            fetch_start_48 > rank_h_start,
+            "control: 48h lookback must miss rank_h_start"
+        );
+    }
+
+    #[test]
+    fn mid_hour_tip_lookback_covers_rank_start() {
+        let tip = (1_700_000_000_i64 - (1_700_000_000_i64 % 3600)) + 1800;
+        let n = validation_hours_lookback(tip);
+        let windows = validation_windows(tip);
+        let (rank_h_start, _) =
+            hour_bounds_for_half_open(windows.ranking_start, windows.ranking_end, 24).unwrap();
+        let floor_tip = tip.div_euclid(3600) * 3600;
+        let fetch_start = floor_tip - i64::from(n - 1) * 3600;
+        assert!(fetch_start <= rank_h_start);
+    }
+
+    #[test]
     fn validation_policy_disables_edge_gates() {
-        let base = ScreeningPolicy::from_path(crate::screening::DEFAULT_POLICY_PATH).expect("default");
+        let base =
+            ScreeningPolicy::from_path(crate::screening::DEFAULT_POLICY_PATH).expect("default");
         assert!(base.min_gross_fee_apr_percent.is_some());
         assert_eq!(base.min_net_edge_rate, Some(0.0));
         let v = validation_screening_policy(&base);
