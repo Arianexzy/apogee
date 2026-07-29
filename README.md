@@ -16,6 +16,8 @@ Apogee’s fee-harvest product is a closed loop of three stages:
 
 **Loop:** Select surfaces candidates → Operate runs the position → Learn records the outcome → (later) Learn may bias Select.
 
+**Layer docs for newcomers:** [`docs/layers/`](docs/layers/) — start with the [system overview](docs/layers/README.md) (how Select, Operate, and Learn interact), then the full layer guides: [Select](docs/layers/select.md), [Operate](docs/layers/operate.md), [Learn](docs/layers/learn.md). These docs are **living**: update them when layer behavior or handoffs change.
+
 Agent and contributor layout guidance lives in [`AGENTS.md`](AGENTS.md) (stage map and soft boundaries). Code is not required to live under folders named Select/Operate/Learn; Uniswap V3 Operate logic stays under `src/dex/uniswap_v3/` as the protocol adapter.
 
 ## Capabilities
