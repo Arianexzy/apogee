@@ -1,0 +1,40 @@
+{
+  "_meta": {
+    "block": {
+      "number": 20000000
+    },
+    "deployment": "QmTestDeploymentBaseV3"
+  },
+  "swaps": [
+    {
+      "id": "0xtx_aaa#0",
+      "timestamp": "1700000100",
+      "tick": "-276320",
+      "amountUSD": "1000.5",
+      "amount0": "500.0",
+      "amount1": "-0.25",
+      "origin": "0x0000000000000000000000000000000000000b01",
+      "logIndex": "0"
+    },
+    {
+      "id": "0xtx_bbb#1",
+      "timestamp": "1700000200",
+      "tick": "-276300",
+      "amountUSD": "200.0",
+      "amount0": "-100.0",
+      "amount1": "0.05",
+      "origin": "0x0000000000000000000000000000000000000b02",
+      "logIndex": "1"
+    },
+    {
+      "id": "0xtx_ccc#2",
+      "timestamp": "1700000300",
+      "tick": "-276310",
+      "amountUSD": "50.25",
+      "amount0": "10.0",
+      "amount1": "-0.005",
+      "origin": "0x0000000000000000000000000000000000000b01",
+      "logIndex": "2"
+    }
+  ]
+}

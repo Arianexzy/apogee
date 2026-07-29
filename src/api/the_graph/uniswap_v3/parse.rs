@@ -13,8 +13,8 @@ use crate::{
     api::the_graph::{
         client::SubgraphMeta,
         uniswap_v3::{
-            types::PoolHourRecord,
-            wire::{PoolHourPageData, PoolHourWire, TokenWire},
+            types::{PoolHourRecord, PoolSwapRecord},
+            wire::{PageMetaWire, PoolHourPageData, PoolHourWire, PoolSwapPageData, PoolSwapWire, TokenWire},
         },
     },
     chains::ChainName,
@@ -30,19 +30,32 @@ use crate::{
 ///
 /// Missing `_meta`, empty deployment, or any block/deployment mismatch.
 pub(super) fn validate_page_meta(page: &PoolHourPageData, expected: &SubgraphMeta) -> Result<()> {
-    let meta = page
-        .meta
-        .as_ref()
-        .ok_or_else(|| eyre::eyre!("poolHourDatas page missing _meta"))?;
+    validate_page_meta_fields(page.meta.as_ref(), expected, "poolHourDatas")
+}
+
+/// Same pin check for a `swaps` page.
+pub(super) fn validate_swap_page_meta(
+    page: &PoolSwapPageData,
+    expected: &SubgraphMeta,
+) -> Result<()> {
+    validate_page_meta_fields(page.meta.as_ref(), expected, "swaps")
+}
+
+fn validate_page_meta_fields(
+    meta: Option<&PageMetaWire>,
+    expected: &SubgraphMeta,
+    context: &str,
+) -> Result<()> {
+    let meta = meta.ok_or_else(|| eyre::eyre!("{context} page missing _meta"))?;
     let deployment = meta
         .deployment
         .as_deref()
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .ok_or_else(|| eyre::eyre!("poolHourDatas page missing deployment"))?;
+        .ok_or_else(|| eyre::eyre!("{context} page missing deployment"))?;
     if deployment != expected.deployment {
         eyre::bail!(
-            "poolHourDatas page deployment {deployment} does not match pinned deployment {}",
+            "{context} page deployment {deployment} does not match pinned deployment {}",
             expected.deployment
         );
     }
@@ -52,7 +65,7 @@ pub(super) fn validate_page_meta(page: &PoolHourPageData, expected: &SubgraphMet
     )?;
     if block_number != expected.block_number {
         eyre::bail!(
-            "poolHourDatas page block {block_number} does not match pinned block {}",
+            "{context} page block {block_number} does not match pinned block {}",
             expected.block_number
         );
     }
@@ -99,6 +112,70 @@ pub(super) fn parse_pool_hour_row(chain: ChainName, row: &PoolHourWire) -> Resul
         fees_usd: parse_usd_value(Some(&row.fees_usd), "feesUSD")?,
         transaction_count: parse_u64_value(Some(&row.tx_count), "txCount")?,
     })
+}
+
+/// Parse one Subgraph `Swap` wire row into a typed [`PoolSwapRecord`].
+///
+/// Taker direction: positive `amount0` means the pool received token0
+/// (zeroForOne) so tick moves **down** (`taker_direction = -1`); negative
+/// `amount0` means tick moves **up** (`+1`).
+///
+/// `amountUSD` must be **strictly positive and finite** — unlike hourly
+/// `tvlUSD`/`feesUSD` (where the Subgraph can emit negatives that still mean
+/// something analytically), swap size is a markout weight and non-positive
+/// values would poison size-weighted aggregates.
+///
+/// # Errors
+///
+/// Empty id, invalid addresses, non-finite amounts, zero `amount0` (no
+/// direction), non-positive `amountUSD`, or out-of-range integers.
+pub(super) fn parse_pool_swap_row(pool: Address, row: &PoolSwapWire) -> Result<PoolSwapRecord> {
+    if row.id.trim().is_empty() {
+        eyre::bail!("swaps row missing id");
+    }
+    let amount0 = parse_signed_f64(Some(&row.amount0), "amount0")?;
+    if amount0 == 0.0 {
+        eyre::bail!("swaps row amount0 is zero; cannot derive taker direction");
+    }
+    // Uniswap V3 pool balance deltas: positive amount0 ⇒ tick down.
+    let taker_direction: i8 = if amount0 > 0.0 { -1 } else { 1 };
+
+    let amount_usd = parse_signed_f64(Some(&row.amount_usd), "amountUSD")?;
+    if amount_usd <= 0.0 {
+        eyre::bail!("swaps row amountUSD must be positive (got {amount_usd}); not usable as size weight");
+    }
+
+    Ok(PoolSwapRecord {
+        entity_id: row.id.clone(),
+        pool,
+        timestamp_unix: parse_i64_value(Some(&row.timestamp), "timestamp")?,
+        tick: parse_i32_value(Some(&row.tick), "tick")?,
+        amount_usd,
+        amount0,
+        amount1: parse_signed_f64(Some(&row.amount1), "amount1")?,
+        origin: parse_address(&row.origin, "origin")?,
+        log_index: parse_u64_value(Some(&row.log_index), "logIndex")?,
+        taker_direction,
+    })
+}
+
+/// Parse a signed finite f64 (pool balance deltas may be negative).
+fn parse_signed_f64(value: Option<&Value>, field: &str) -> Result<f64> {
+    let value = value.ok_or_else(|| eyre::eyre!("{field} is missing"))?;
+    let number = match value {
+        Value::Number(number) => number
+            .as_f64()
+            .ok_or_else(|| eyre::eyre!("{field} is not a finite f64: {number}"))?,
+        Value::String(text) => text
+            .trim()
+            .parse::<f64>()
+            .wrap_err_with(|| format!("{field} is not an f64: {text}"))?,
+        other => eyre::bail!("{field} has unsupported type: {other}"),
+    };
+    if !number.is_finite() {
+        eyre::bail!("{field} must be finite: {number}");
+    }
+    Ok(number)
 }
 
 /// Parse nested token metadata (`token0` / `token1`).
@@ -225,7 +302,10 @@ fn parse_usd_value(value: Option<&Value>, field: &str) -> Result<f64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::the_graph::uniswap_v3::wire::{PoolHourPageData, fixture_page};
+    use crate::api::the_graph::uniswap_v3::wire::{
+        PoolHourPageData, fixture_page, fixture_swap_page,
+    };
+    use alloy::primitives::address;
     use serde_json::json;
 
     fn pinned_meta() -> SubgraphMeta {
@@ -236,6 +316,64 @@ mod tests {
             deployment: "QmTestDeploymentBaseV3".to_string(),
             has_indexing_errors: false,
         }
+    }
+
+    #[test]
+    fn swap_taker_direction_positive_amount0_is_down_tick() {
+        let page = fixture_swap_page();
+        let pool = address!("0x0000000000000000000000000000000000000aaa");
+        // amount0 > 0 ⇒ pool received token0 ⇒ tick down (taker_direction = -1)
+        let positive_amount0 = &page.swaps[0];
+        let down_from_positive = parse_pool_swap_row(pool, positive_amount0).expect("row0");
+        assert_eq!(down_from_positive.taker_direction, -1);
+        assert!(down_from_positive.amount0 > 0.0);
+
+        // amount0 < 0 ⇒ tick up (taker_direction = +1)
+        let negative_amount0 = &page.swaps[1];
+        let up_from_negative = parse_pool_swap_row(pool, negative_amount0).expect("row1");
+        assert_eq!(up_from_negative.taker_direction, 1);
+        assert!(up_from_negative.amount0 < 0.0);
+    }
+
+    #[test]
+    fn swap_rejects_zero_amount0() {
+        let page = fixture_swap_page();
+        let pool = address!("0x0000000000000000000000000000000000000aaa");
+        let mut row = page.swaps[0].clone();
+        row.amount0 = json!("0");
+        let err = parse_pool_swap_row(pool, &row).expect_err("zero amount0");
+        assert!(
+            format!("{err:#}").contains("amount0 is zero"),
+            "error should name zero amount0, got: {err:#}"
+        );
+    }
+
+    #[test]
+    fn swap_rejects_non_positive_amount_usd() {
+        let page = fixture_swap_page();
+        let pool = address!("0x0000000000000000000000000000000000000aaa");
+
+        let mut negative = page.swaps[0].clone();
+        negative.amount_usd = json!("-10.5");
+        let err_neg = parse_pool_swap_row(pool, &negative).expect_err("negative usd");
+        assert!(
+            format!("{err_neg:#}").contains("amountUSD must be positive"),
+            "got: {err_neg:#}"
+        );
+
+        let mut zero = page.swaps[0].clone();
+        zero.amount_usd = json!(0);
+        let err_zero = parse_pool_swap_row(pool, &zero).expect_err("zero usd");
+        assert!(
+            format!("{err_zero:#}").contains("amountUSD must be positive"),
+            "got: {err_zero:#}"
+        );
+    }
+
+    #[test]
+    fn swap_page_meta_validates_like_hours() {
+        let page = fixture_swap_page();
+        validate_swap_page_meta(&page, &pinned_meta()).expect("meta");
     }
 
     #[test]

@@ -96,3 +96,54 @@ pub(super) fn fixture_page() -> PoolHourPageData {
     ));
     serde_json::from_str(raw).expect("fixture json")
 }
+
+/// GraphQL variables for a single block-pinned `swaps` page for one pool.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct PoolSwapVariables {
+    /// Block number from the pinned `_meta` snapshot.
+    pub indexed_block: u64,
+    /// Pool address (lowercase hex) filter.
+    pub pool: String,
+    /// Inclusive lower bound on swap `timestamp` (Unix seconds).
+    pub window_start: i64,
+    /// Inclusive upper bound on swap `timestamp` (Unix seconds).
+    pub window_end: i64,
+    /// Cursor: previous page's last entity `id`, or empty on the first page.
+    pub last_id: String,
+    /// Page size (`first`).
+    pub first: u32,
+}
+
+/// One GraphQL `data` payload for a `swaps` page (plus page `_meta`).
+#[derive(Debug, Clone, Deserialize)]
+pub(super) struct PoolSwapPageData {
+    #[serde(rename = "_meta")]
+    pub meta: Option<PageMetaWire>,
+    pub swaps: Vec<PoolSwapWire>,
+}
+
+/// One `Swap` entity as returned by the Subgraph.
+#[derive(Debug, Deserialize, Clone)]
+pub(super) struct PoolSwapWire {
+    pub id: String,
+    pub timestamp: Value,
+    pub tick: Value,
+    #[serde(rename = "amountUSD")]
+    pub amount_usd: Value,
+    pub amount0: Value,
+    pub amount1: Value,
+    pub origin: String,
+    #[serde(rename = "logIndex")]
+    pub log_index: Value,
+}
+
+/// Load the checked-in Base swap fixture page for offline unit tests.
+#[cfg(test)]
+pub(super) fn fixture_swap_page() -> PoolSwapPageData {
+    let raw = include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/the_graph/base_pool_swaps_page.json"
+    ));
+    serde_json::from_str(raw).expect("swap fixture json")
+}

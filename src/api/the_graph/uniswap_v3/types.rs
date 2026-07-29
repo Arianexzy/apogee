@@ -1,6 +1,6 @@
-//! Provider-independent hourly pool snapshots produced by the adapter.
+//! Provider-independent pool snapshots and swap records produced by the adapter.
 
-use alloy::primitives::aliases::U160;
+use alloy::primitives::{Address, aliases::U160};
 
 use crate::screening::{PoolKey, TokenMetadata};
 
@@ -43,4 +43,35 @@ pub struct PoolHourRecord {
     pub fees_usd: f64,
     /// Number of swaps (and related txs) counted in the hour.
     pub transaction_count: u64,
+}
+
+/// One Uniswap V3 swap from the Subgraph, normalized for flow metrics.
+///
+/// USD and signed amounts are analytical (`f64`) and must not feed transaction
+/// builders. Taker direction is fixed at parse time from the pool balance delta
+/// `amount0` (Uniswap V3: positive `amount0` ⇒ pool received token0 ⇒ tick down).
+#[derive(Debug, Clone)]
+pub struct PoolSwapRecord {
+    /// Subgraph entity id (pagination cursor source; not time-ordered).
+    pub entity_id: String,
+    /// Pool contract address this swap belongs to.
+    pub pool: Address,
+    /// Swap timestamp as Unix seconds.
+    pub timestamp_unix: i64,
+    /// Post-swap pool tick.
+    pub tick: i32,
+    /// Swap size in USD (analytical; used for size weighting).
+    /// Always strictly positive after parse — non-positive rows are rejected.
+    pub amount_usd: f64,
+    /// Token0 balance delta for the pool (sign drives taker direction).
+    pub amount0: f64,
+    /// Token1 balance delta for the pool.
+    pub amount1: f64,
+    /// Initiating EOA (`origin` on the Subgraph swap entity).
+    pub origin: Address,
+    /// Log index within the transaction (sequence within a block).
+    pub log_index: u64,
+    /// Taker direction for markout: `+1` when the swap pushed tick **up**,
+    /// `-1` when **down**. Derived from `amount0` (positive ⇒ down).
+    pub taker_direction: i8,
 }

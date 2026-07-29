@@ -1,7 +1,8 @@
 //! Tunables and GraphQL documents for The Graph integrations.
 //!
 //! HTTP client settings apply to all gateway requests. Uniswap V3 pagination
-//! and query strings are used only by the hourly pool adapter.
+//! and query strings are used by the hourly pool adapter and the per-pool swap
+//! fetch.
 
 use std::time::Duration;
 
@@ -82,6 +83,14 @@ pub const POOL_HOUR_MAX_PAGES: u32 = 100;
 /// Length of one Uniswap V3 hourly bucket in seconds (indexed window math).
 pub const SECONDS_PER_HOUR: i64 = 3_600;
 
+// --- Uniswap V3 swap pagination (per pool) ---------------------------------
+
+/// `first` argument for each `swaps` page.
+pub const POOL_SWAP_PAGE_SIZE: u32 = 1_000;
+
+/// Hard stop on swap cursor pages so incomplete scans fail loudly.
+pub const POOL_SWAP_MAX_PAGES: u32 = 200;
+
 // --- GraphQL documents -----------------------------------------------------
 
 /// Query Subgraph indexing metadata (`_meta`).
@@ -153,6 +162,51 @@ query PoolHourDatas(
         decimals
       }
     }
+  }
+}
+"#;
+
+/// Block-pinned, cursor-paginated Uniswap V3 swaps for one pool.
+///
+/// Variables: `indexedBlock`, `pool`, `windowStart`, `windowEnd`, `lastId`, `first`.
+/// Ordered by entity `id` ascending with `id_gt` cursoring (complete enumeration;
+/// callers sort by `(timestamp, logIndex)` for markout). Each page returns `_meta`
+/// for pin consistency.
+pub const POOL_SWAPS_QUERY: &str = r#"
+query PoolSwaps(
+  $indexedBlock: Int!
+  $pool: String!
+  $windowStart: Int!
+  $windowEnd: Int!
+  $lastId: String!
+  $first: Int!
+) {
+  _meta(block: { number: $indexedBlock }) {
+    block {
+      number
+    }
+    deployment
+  }
+  swaps(
+    block: { number: $indexedBlock }
+    where: {
+      pool: $pool
+      timestamp_gte: $windowStart
+      timestamp_lte: $windowEnd
+      id_gt: $lastId
+    }
+    orderBy: id
+    orderDirection: asc
+    first: $first
+  ) {
+    id
+    timestamp
+    tick
+    amountUSD
+    amount0
+    amount1
+    origin
+    logIndex
   }
 }
 "#;
