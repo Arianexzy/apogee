@@ -3,6 +3,7 @@ use std::path::Path;
 use clap::Subcommand;
 use eyre::Result;
 
+use crate::chains::ChainName;
 use crate::learn::store::LearnStore;
 use crate::learn::types::{ClosedRecord, OpenedRecord, TradeEvent};
 use crate::learn::validate::run_validate;
@@ -22,7 +23,7 @@ pub enum LearnCommands {
         #[arg(long)]
         json: bool,
     },
-    /// Retrospective net-edge vs APR ranking check on Base history (read-only).
+    /// Retrospective net-edge vs APR ranking check on Base or Bnb history (read-only).
     ///
     /// Walks a fixed ±5% reference range through a later 24h window and reports
     /// Spearman correlation of net-edge and gross APR against that outcome.
@@ -32,6 +33,9 @@ pub enum LearnCommands {
         /// Screening policy for junk floors (edge gates ignored). Default: shipped policy.
         #[arg(long, default_value = DEFAULT_POLICY_PATH)]
         policy: String,
+        /// Chain to validate against. Default: Base. Bnb also supported.
+        #[arg(long, value_enum, default_value_t = ChainName::Base)]
+        chain: ChainName,
         /// Emit JSON report on stdout.
         #[arg(long)]
         json: bool,
@@ -59,8 +63,12 @@ impl LearnCommands {
                 }
                 Ok(())
             }
-            Self::Validate { policy, json } => {
-                run_validate(&policy, json).await?;
+            Self::Validate {
+                policy,
+                chain,
+                json,
+            } => {
+                run_validate(&policy, json, chain).await?;
                 Ok(())
             }
         }
@@ -200,8 +208,13 @@ mod tests {
     fn validate_subcommand_parses() {
         let cli = Cli::try_parse_from(["apogee", "learn", "validate"]).expect("parse");
         match cli.command {
-            crate::cli::app::Commands::Learn(LearnCommands::Validate { policy, json }) => {
+            crate::cli::app::Commands::Learn(LearnCommands::Validate {
+                policy,
+                chain,
+                json,
+            }) => {
                 assert_eq!(policy, DEFAULT_POLICY_PATH);
+                assert_eq!(chain, ChainName::Base, "default chain should be Base");
                 assert!(!json);
             }
             _ => panic!("expected learn validate"),
@@ -221,5 +234,33 @@ mod tests {
             }
             _ => panic!("expected learn validate"),
         }
+    }
+
+    #[test]
+    fn validate_subcommand_accepts_chain_bnb() {
+        let cli = Cli::try_parse_from([
+            "apogee",
+            "learn",
+            "validate",
+            "--chain",
+            "bnb",
+            "--json",
+        ])
+        .expect("parse");
+        match cli.command {
+            crate::cli::app::Commands::Learn(LearnCommands::Validate { chain, json, .. }) => {
+                assert_eq!(chain, ChainName::Bnb);
+                assert!(json);
+            }
+            _ => panic!("expected learn validate"),
+        }
+    }
+
+    #[test]
+    fn validate_subcommand_rejects_unknown_chain() {
+        // "polygon" parses as ChainName::Polygon (it's a valid enum variant) but
+        // Polygon is not currently supported by validate at runtime — see
+        // `resolve_rpc_head_for_chain`. Truly unknown names are rejected at parse time.
+        assert!(Cli::try_parse_from(["apogee", "learn", "validate", "--chain", "solana"]).is_err());
     }
 }

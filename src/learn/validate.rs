@@ -531,11 +531,11 @@ pub enum ValidateVerdict {
 ///
 /// **Both** `min_gross_fee_apr_percent` and `min_net_edge_rate` are forced off
 /// regardless of shipped defaults (R12 integrity). Cap = [`VALIDATE_ENRICHMENT_CAP`].
-/// Base only; lookback 48h so both windows' hours are available.
+/// Single-chain (Base or Bnb); lookback 48h so both windows' hours are available.
 #[must_use]
-pub fn validation_screening_policy(base: &ScreeningPolicy) -> ScreeningPolicy {
+pub fn validation_screening_policy(base: &ScreeningPolicy, chain: ChainName) -> ScreeningPolicy {
     ScreeningPolicy {
-        chains: vec![ChainName::Base],
+        chains: vec![chain],
         lookback_hours: 48,
         limit: base.limit.max(VALIDATE_ENRICHMENT_CAP),
         min_tvl_usd: base.min_tvl_usd,
@@ -566,24 +566,55 @@ pub struct ValidateReport {
 }
 
 // ---------------------------------------------------------------------------
-// Thin runner (Base only, read-only)
+// Thin runner (Base or Bnb, read-only)
 // ---------------------------------------------------------------------------
 
-/// Run retrospective validation on Base indexed history (no wallet / no signing).
-pub async fn run_validate(policy_path: &str, json: bool) -> Result<ValidateReport> {
+/// Resolve the RPC head block for `chain` via the chain-specific network.
+///
+/// Validate currently supports Base and Bnb only — both have a deployed Uniswap
+/// V3 Subgraph with a community-run indexer and a known max-index-lag bound.
+/// Ethereum/Arbitrum share the descriptor shape but are not in scope for
+/// paired Spearman comparison until a Subgraph source + lag policy is added.
+async fn resolve_rpc_head_for_chain(chain: ChainName) -> Result<u64> {
+    match chain {
+        ChainName::Base => {
+            let SupportedChain::Base(c) = SupportedChain::from_name(chain)? else {
+                eyre::bail!("internal: expected Base variant");
+            };
+            let provider = c.clone().http_provider();
+            resolve_rpc_head(chain, &c, &provider).await
+        }
+        ChainName::Bnb => {
+            let SupportedChain::Bnb(c) = SupportedChain::from_name(chain)? else {
+                eyre::bail!("internal: expected Bnb variant");
+            };
+            let provider = c.clone().http_provider();
+            resolve_rpc_head(chain, &c, &provider).await
+        }
+        other => eyre::bail!(
+            "validate currently supports Base and Bnb only; got {other}"
+        ),
+    }
+}
+
+/// Run retrospective validation on indexed history for `chain` (no wallet / no signing).
+///
+/// Supported chains are Base and Bnb; both share the same walk geometry and
+/// subgraph descriptor shape, so the same paired Spearman comparison applies.
+/// Other chains return an error from [`resolve_rpc_head_for_chain`].
+pub async fn run_validate(
+    policy_path: &str,
+    json: bool,
+    chain: ChainName,
+) -> Result<ValidateReport> {
     let base_policy = ScreeningPolicy::from_path(policy_path).wrap_err("load screening policy")?;
-    let policy = validation_screening_policy(&base_policy);
+    let policy = validation_screening_policy(&base_policy, chain);
 
     let graph = crate::config::the_graph::TheGraphConfig::from_env()?;
     let client = TheGraphClient::new(graph)?;
-    let chain = match SupportedChain::from_name(ChainName::Base)? {
-        SupportedChain::Base(c) => c,
-        _ => eyre::bail!("expected Base chain"),
-    };
-    let provider = chain.clone().http_provider();
-    let rpc_head = resolve_rpc_head(ChainName::Base, &chain, &provider).await?;
+    let rpc_head = resolve_rpc_head_for_chain(chain).await?;
 
-    let descriptor = uniswap_v3_descriptor(ChainName::Base)?;
+    let descriptor = uniswap_v3_descriptor(chain)?;
     let meta = client
         .subgraph_meta(descriptor.subgraph_id.as_str())
         .await
@@ -740,7 +771,7 @@ pub async fn run_validate(policy_path: &str, json: bool) -> Result<ValidateRepor
 
     let comparison = compare_paired_rankings(&ne_x, &apr_x, &outcome_y, VALIDATE_MIN_POOLS);
     let report = ValidateReport {
-        chain: ChainName::Base,
+        chain,
         windows,
         edge_gates_disabled: true,
         enrichment_cap: VALIDATE_ENRICHMENT_CAP,
@@ -765,7 +796,7 @@ pub async fn run_validate(policy_path: &str, json: bool) -> Result<ValidateRepor
 }
 
 fn print_validate_text(report: &ValidateReport) {
-    println!("apogee learn validate (Base, read-only)");
+    println!("apogee learn validate ({}, read-only)", report.chain);
     println!(
         "ranking window:  [{}, {})",
         report.windows.ranking_start, report.windows.ranking_end
@@ -1101,7 +1132,7 @@ mod tests {
             ScreeningPolicy::from_path(crate::screening::DEFAULT_POLICY_PATH).expect("default");
         assert!(base.min_gross_fee_apr_percent.is_some());
         assert_eq!(base.min_net_edge_rate, Some(0.0));
-        let v = validation_screening_policy(&base);
+        let v = validation_screening_policy(&base, ChainName::Base);
         assert!(v.min_gross_fee_apr_percent.is_none());
         assert!(v.min_net_edge_rate.is_none());
         assert_eq!(v.enrichment_cap, VALIDATE_ENRICHMENT_CAP);
@@ -1112,10 +1143,22 @@ mod tests {
     }
 
     #[test]
+    fn validation_policy_targets_requested_chain() {
+        // Bnb chain produces a policy whose only chain target is Bnb; edge gates stay off.
+        let base = ScreeningPolicy::test_filters(0.0, 0.0, 0.0, 0, None);
+        let v = validation_screening_policy(&base, ChainName::Bnb);
+        assert_eq!(v.chains, vec![ChainName::Bnb]);
+        assert!(v.min_gross_fee_apr_percent.is_none());
+        assert!(v.min_net_edge_rate.is_none());
+        assert_eq!(v.enrichment_cap, VALIDATE_ENRICHMENT_CAP);
+        assert_eq!(v.lookback_hours, 48);
+    }
+
+    #[test]
     fn low_apr_and_negative_net_edge_not_filtered_by_validation_policy() {
         // Structural: policy has no APR / net-edge floors.
         let base = ScreeningPolicy::test_filters(0.0, 0.0, 0.0, 0, None);
-        let mut p = validation_screening_policy(&base);
+        let mut p = validation_screening_policy(&base, ChainName::Base);
         p.min_gross_fee_apr_percent = None;
         p.min_net_edge_rate = None;
         assert!(p.min_gross_fee_apr_percent.is_none());
