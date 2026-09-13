@@ -6,11 +6,9 @@ use tracing_subscriber::EnvFilter;
 
 use crate::{
     cli::commands::{
-        chain::{DoctorArgs, PoolCommands, PositionCommands, StrategyCommands, SwapCommands},
-        keystore::KeystoreCommands,
-        learn::LearnCommands,
-        risk::RiskArgs,
-        screener::ScreenerArgs,
+        doctor::DoctorArgs, keystore::KeystoreCommands, learn::LearnCommands, pool::PoolCommands,
+        position::PositionCommands, risk::RiskArgs, screener::ScreenerArgs,
+        strategy::StrategyCommands, swap::SwapCommands,
     },
     config,
 };
