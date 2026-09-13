@@ -1,53 +1,70 @@
-# Repository Guidelines
+## Code style
 
-## Fee-harvest loop (product stages)
+- Functions: generally should be under 20 lines.
+- Files: generally under 500 lines. Split by responsibility.
+- One thing per function, one responsibility per module (SRP).
+- Names: specific and unique. Avoid `data`, `handler`, `Manager`. Prefer names that return <5 grep hits in the codebase.
+- Types: explicit. Explicit types at API boundaries. No untyped public APIs.
+- No code duplication. Extract shared logic into a function/module.
+- Early returns over nested if's. Max 2 levels of indentation.
+- Exception messages must include the offending value and expected shape.
 
-Apogee’s product shape is a closed loop of three stages. Prefer these names in design, discussion, and new module placement. Directory layout is often technology-shaped (protocol adapters under `dex/`, RPCs under `chains/`); the map below is how stages map onto the tree **today**, not a mandate to rename everything into stage folders.
+## Comments
 
-| Stage | Responsibility | Primary code (today) | CLI (today) | Notes |
-|-------|----------------|----------------------|-------------|--------|
-| **Select** | Rank / filter pools; later research or scoring that narrows candidates | `src/screening/` (+ The Graph under `src/api/the_graph/`, policy under `configs/screening/`) | `apogee screener` | Read-only. No wallet. Research is part of Select, not a fourth stage. |
-| **Operate** | Size/risk, open, manage/monitor, close; strategies | `src/dex/uniswap_v3/` (manager, strategies, reader); risk helpers in `src/utils/` / CLI risk | `apogee position …`, `apogee strategy …`, `apogee risk …`, swaps | Protocol code lives under `dex/` on purpose; Operate is the product role of that code. |
-| **Learn** | Record opens/closes; list/compare; later analysis that may feed Select | `src/learn/` | `apogee learn list` | Append-only ledger. Never reverse the capital path on write failure. |
+- Keep your own comments. Don't strip them on refactor — they carry intent and provenance.
+- Write WHY, not WHAT. Skip `// increment counter` above `i++`.
+- Docstrings on public functions: intent + one usage example.
+- Reference issue numbers / commit SHAs when a line exists because of a specific bug or upstream constraint.
 
-**Loop:** Select surfaces candidates → operator/strategy Operates a position → Learn records outcomes → (future) Learn insights may bias Select.
+## Tests
 
-**Soft boundaries (guidance):**
+- Tests run with a single command: `cargo test`.
+- Every new function gets a test. Bug fixes get a regression test.
+- Mock external I/O (API, DB, filesystem) with named fake classes, not inline stubs.
+- Tests must be F.I.R.S.T: fast, independent, repeatable, self-validating, timely.
 
-- Select stays read-only (no signing, no position writes).
-- Operate may call Learn hooks after successful capital ops; it does not own ledger format.
-- Learn does not open or close positions.
-- Cross-cutting infrastructure (`cli/`, `chains/`, `config/`, `api/`, `contracts/`) serves stages; it is not a fourth product stage.
+## Dependencies
 
-**Not stage code (on purpose):** keystore, pure chain traits, OKX transport, contract bindings — adapters and tooling.
+- Inject dependencies through constructor/parameter, not global/import.
+- Wrap third-party libs behind a thin interface owned by this project.
 
-## Project Structure & Module Organization
+## Structure
 
-`src/main.rs` is the `apogee` binary entry point. CLI definitions and handlers live in `src/cli/`; chain-specific providers and addresses belong in `src/chains/`; Alloy contract bindings are in `src/contracts/`. Prefer the fee-harvest loop vocabulary above when placing work: **Select** lives mainly under `src/screening/`, **Operate** under `src/dex/uniswap_v3/` (position logic and strategies), **Learn** under `src/learn/`. Keep OKX integrations under `src/api/okx/`, application settings under `src/config/`, and reusable calculations in `src/utils/`. `archive/` contains older, inactive implementations; do not extend it unless intentionally restoring archived code. Root-level `Dockerfile`, `fly.toml`, and `makefile` support deployment.
+- Follow the project's existing layout.
+- Prefer small focused modules over god files.
+- Predictable paths: src/lib.rs, src/bin/, tests/
 
-## Build, Test, and Development Commands
+## Formatting
 
-- `cargo build` compiles a debug binary.
-- `cargo run -- --help` runs the CLI locally and lists available commands.
-- `cargo test` runs the active Rust unit tests.
-- `cargo fmt --all -- --check` verifies formatting without changing files.
-- `cargo clippy --all-targets --all-features -- -D warnings` treats lint warnings as failures.
-- `make reinstall` installs the current binary with `cargo install --path . --force`.
+- Use the language default formatter (`cargo fmt`). Don't discuss style beyond that.
 
-Copy `.env.example` to `.env` before running commands that access chains or OKX. `make build-image` also authenticates and pushes `registry.fly.io/apogee:latest`; use it only when preparing a deployment.
+## Logging
 
-## Coding Style & Naming Conventions
+- Structured JSON when logging for debugging / observability.
+- Plain text only for user-facing CLI output.
 
-Use Rust 2024 idioms and standard `rustfmt` output (four-space indentation). Name modules, files, functions, and variables in `snake_case`; structs, traits, and enums in `PascalCase`; constants in `SCREAMING_SNAKE_CASE`. Keep chain differences behind the existing chain traits, and keep CLI parsing separate from protocol operations. Prefer typed errors and `Result` propagation over panics in RPC, signing, and transaction paths.
+## Anti-Complexity Constraints
 
-## Testing Guidelines
+Before adding abstraction, first look for the simplest implementation
+that satisfies the requirement.
 
-Place focused unit tests beside implementation code in a `#[cfg(test)] mod tests`; `src/api/okx/utils/helpers.rs` is the current example. Name tests after observable behavior, such as `signs_query_parameters_in_order`. Add integration tests under `tests/` when behavior crosses modules. The default suite must not require funded wallets, live RPC endpoints, or real API credentials. No coverage threshold is configured, so prioritize calculations, address selection, serialization, and failure paths.
+Do not introduce:
+- new layers
+- interfaces
+- services
+- factories
+- event systems
+- caching
+- dependencies
+- generalized frameworks
 
-## Commit & Pull Request Guidelines
+unless there is a demonstrated need.
 
-Recent commits use short, imperative, sentence-case subjects such as `Add checks to skip swaps on zero balance`; follow that pattern and keep each commit focused. Pull requests should explain behavioral and configuration changes, link relevant issues, list verification commands, and include representative CLI output when user-facing behavior changes.
+Prefer deleting code over adding abstraction.
 
-## Security & Configuration
-
-Never commit `.env`, private keys, `BANANA`, API credentials, or files under `keystore/`. Confirm the selected `--chain`, addresses, token decimals, slippage, and transaction amounts before exercising live-network paths.
+After implementation, inspect the diff specifically for:
+- unnecessary abstractions
+- speculative generalization
+- duplicated logic
+- excessive indirection
+- code that could be simpler
